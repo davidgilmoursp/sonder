@@ -67,13 +67,20 @@ fn state() -> &'static Mutex<State> {
 /// No user agent on purpose: tried against the live service, Spotify answers
 /// this request with 403 "Client/request not allowed" when it carries an
 /// unfamiliar one ("Sonder/x.y.z") and with 200 when it carries none.
+///
+/// One client for the whole process, so requests reuse connections instead of
+/// building a TLS configuration and a new handshake each time.
 pub(crate) fn client() -> Result<reqwest::Client> {
-    reqwest::Client::builder()
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client.clone());
+    }
+    let built = reqwest::Client::builder()
         .use_rustls_tls()
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(15))
-        .build()
-        .map_err(Into::into)
+        .build()?;
+    Ok(CLIENT.get_or_init(|| built).clone())
 }
 
 /// Both shelves for the session's account, from memory when read lately.

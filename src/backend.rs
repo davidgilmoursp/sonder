@@ -3309,8 +3309,6 @@ impl CatalogFetches {
     ) {
         // MusicBrainz allows one request a second, so a sweep outlasts the
         // catalog timeout; it keeps partial results and bounds itself instead.
-        abort_task(&mut self.made_for_you);
-        abort_task(&mut self.made_for_you_saved);
         abort_task(&mut self.upcoming);
         let mut respond = respond;
         self.upcoming = Some(tokio::spawn(async move {
@@ -3567,6 +3565,7 @@ impl CatalogFetches {
         abort_task(&mut self.new_releases);
         abort_task(&mut self.upcoming);
         abort_task(&mut self.made_for_you);
+        abort_task(&mut self.made_for_you_saved);
         abort_task(&mut self.discover);
         abort_task(&mut self.playlist);
         abort_task(&mut self.artist);

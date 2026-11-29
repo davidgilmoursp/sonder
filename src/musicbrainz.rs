@@ -46,14 +46,19 @@ struct CreditedArtist {
     name: String,
 }
 
+/// One client for the whole process, so requests reuse their connection.
 pub(crate) fn client() -> Result<reqwest::Client> {
-    reqwest::Client::builder()
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client.clone());
+    }
+    let built = reqwest::Client::builder()
         .use_rustls_tls()
         .user_agent(concat!("Sonder/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(15))
-        .build()
-        .map_err(Into::into)
+        .build()?;
+    Ok(CLIENT.get_or_init(|| built).clone())
 }
 
 pub(crate) async fn get(

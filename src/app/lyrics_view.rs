@@ -75,6 +75,9 @@ struct Motion {
     /// Frames still to re-place the view after a jump, so it follows the layout
     /// of the lines it has just been given rather than the previous song's.
     settling: u8,
+    /// Frames asked for while the lines had no layout yet. A view that never
+    /// gets one (hidden, or zero-sized) must not ask for frames forever.
+    unmeasured: u8,
     /// Frames still to re-place the column after a glide ends. The column is
     /// placed from where lines were laid out on the previous frame, so the
     /// last frame of a glide leaves it a pixel or so off the final sizes.
@@ -88,6 +91,7 @@ impl Default for Motion {
             focus: gpui_motion_kit::ValueState::new(0.),
             moving: false,
             settling: 0,
+            unmeasured: 0,
             trailing: 0,
         }
     }
@@ -392,7 +396,12 @@ impl LyricsPane {
         };
         let laid_out = top_of(style_anchor).is_some() && top_of(style_anchor + 1).is_some();
         if !laid_out {
-            window.request_animation_frame();
+            // The layout of the lines arrives within a frame or two of showing
+            // them; past that, wait for the next ordinary redraw instead.
+            if self.motion.unmeasured < 8 {
+                self.motion.unmeasured += 1;
+                window.request_animation_frame();
+            }
         } else if self.motion.target != Some(style_anchor) {
             if self.motion.target.is_none() || reduce_motion || self.motion.settling > 0 {
                 // A first placement, or a jump: put the lines straight in place.
@@ -415,6 +424,7 @@ impl LyricsPane {
             style_anchor as f32
         };
         if laid_out {
+            self.motion.unmeasured = 0;
             // The point between two lines the view is centred on, so the column
             // follows the focus exactly as it moves.
             let whole = focus.floor();

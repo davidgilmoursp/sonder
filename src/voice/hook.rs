@@ -199,7 +199,7 @@ mod windows_impl {
                     && let Some(state) = guard.as_mut()
                     && let Some(tracker) = state.tracker.as_mut()
                 {
-                    let outcome = tracker.key(vk, down, held_modifiers());
+                    let outcome = tracker.key(vk, down, held_modifiers);
                     if let Some(event) = outcome.event {
                         let _ = state.events.try_send(event);
                     }

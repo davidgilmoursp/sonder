@@ -1,6 +1,9 @@
 use super::*;
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+};
 
 /// Debounce between revalidations, so rapid window switches coalesce. Short
 /// on purpose: a revalidation is a two-request head probe unless something
@@ -24,6 +27,9 @@ const LOCAL_CHANGE_SETTLE: Duration = Duration::from_millis(1500);
 pub(super) struct Library {
     backend: BackendHandle,
     liked_tracks: Arc<[model::Track]>,
+    /// The liked songs by provider and id, so each visible row's heart is a
+    /// lookup rather than a scan of the whole list. Rebuilt with the list.
+    liked_ids: HashMap<model::Provider, HashSet<String>>,
     playlists: Arc<[model::Playlist]>,
     loaded: bool,
     favorites: Arc<[model::Track]>,
@@ -78,6 +84,7 @@ impl Library {
         Self {
             backend,
             liked_tracks: Arc::default(),
+            liked_ids: HashMap::new(),
             playlists: Arc::default(),
             loaded: false,
             favorites: Arc::default(),
@@ -119,7 +126,7 @@ impl Library {
                 library.reload = None;
                 match contents {
                     Ok(Ok(LibraryReload::Fresh((liked_tracks, playlists)))) => {
-                        library.liked_tracks = liked_tracks.into();
+                        library.set_liked_tracks(liked_tracks.into());
                         library.playlists = playlists.into();
                         library.loaded = true;
                         library.refreshed_at = Some(SystemTime::now());
@@ -455,9 +462,21 @@ impl Library {
     }
 
     pub(super) fn is_spotify_liked(&self, track: &model::Track) -> bool {
-        self.liked_tracks.iter().any(|candidate| {
-            candidate.provider == track.provider && candidate.source_id == track.source_id
-        })
+        self.liked_ids
+            .get(&track.provider)
+            .is_some_and(|ids| ids.contains(track.source_id.as_str()))
+    }
+
+    /// Replaces the liked songs and the lookup that goes with them.
+    fn set_liked_tracks(&mut self, tracks: Arc<[model::Track]>) {
+        let mut ids: HashMap<model::Provider, HashSet<String>> = HashMap::new();
+        for track in tracks.iter() {
+            ids.entry(track.provider)
+                .or_default()
+                .insert(track.source_id.clone());
+        }
+        self.liked_ids = ids;
+        self.liked_tracks = tracks;
     }
 
     /// Serialize writes and refreshes, keeping one bounded click-driven task.
@@ -492,7 +511,7 @@ impl Library {
                         let mut tracks = Vec::with_capacity(library.liked_tracks.len() + usize::from(liked));
                         if liked { tracks.push(track.clone()); }
                         tracks.extend(library.liked_tracks.iter().filter(|candidate| candidate.provider != track.provider || candidate.source_id != track.source_id).cloned());
-                        library.liked_tracks = tracks.into();
+                        library.set_liked_tracks(tracks.into());
                         library.refreshed_at = Some(SystemTime::now());
                         cx.emit(LibraryLoaded);
                     }
@@ -523,7 +542,7 @@ impl Library {
         self.spotify_like_request = None;
         self.boot_refreshing = false;
         self.refreshed_at = None;
-        self.liked_tracks = Arc::default();
+        self.set_liked_tracks(Arc::default());
         self.playlists = Arc::default();
         self.loaded = false;
         cx.notify();
@@ -544,7 +563,7 @@ impl Library {
                 playlists,
             } => {
                 if loaded_generation == generation {
-                    self.liked_tracks = liked_tracks.into();
+                    self.set_liked_tracks(liked_tracks.into());
                     self.playlists = playlists.into();
                     self.loaded = true;
                     self.boot_refreshing = false;
@@ -560,7 +579,7 @@ impl Library {
                 playlists,
             } => {
                 if cached_generation == generation {
-                    self.liked_tracks = liked_tracks.into();
+                    self.set_liked_tracks(liked_tracks.into());
                     self.playlists = playlists.into();
                     self.loaded = true;
                     self.boot_refreshing = true;

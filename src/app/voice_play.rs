@@ -432,15 +432,30 @@ impl VoicePlay {
                 // What the listener already has comes first: it is what they
                 // most likely meant, it needs no search, and local files and an
                 // offline or rate-limited Spotify still work.
-                let known = query::pick_known(
-                    &request,
-                    &query::Known {
-                        liked: &liked,
-                        favorites: &favorites,
-                        recent: &recent,
-                        local: &local,
-                    },
-                );
+                // Scoring a large library takes long enough to hitch the
+                // interface, so it runs on a background thread.
+                let known = {
+                    let request = request.clone();
+                    let (liked, favorites, recent, local) = (
+                        liked.clone(),
+                        favorites.clone(),
+                        recent.clone(),
+                        local.clone(),
+                    );
+                    cx.background_executor()
+                        .spawn(async move {
+                            query::pick_known(
+                                &request,
+                                &query::Known {
+                                    liked: &liked,
+                                    favorites: &favorites,
+                                    recent: &recent,
+                                    local: &local,
+                                },
+                            )
+                        })
+                        .await
+                };
                 let (track, source) = match known {
                     Some(track) if track.is_local() => (track, " (local file)"),
                     Some(track) => (track, " (from your library)"),

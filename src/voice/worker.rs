@@ -119,8 +119,10 @@ impl Worker {
         #[cfg(target_os = "windows")]
         {
             use std::os::windows::process::CommandExt as _;
-            // No console window flashing up.
-            command.creation_flags(0x0800_0000);
+            // No console window flashing up (CREATE_NO_WINDOW), and below
+            // normal priority (BELOW_NORMAL_PRIORITY_CLASS) so speech
+            // recognition never takes cores from a game in the foreground.
+            command.creation_flags(0x0800_0000 | 0x0000_4000);
         }
         let child = command.spawn().context("could not start speech to text")?;
         Ok(Self { child: Some(child) })

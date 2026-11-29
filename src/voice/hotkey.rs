@@ -235,13 +235,15 @@ impl Tracker {
         })
     }
 
-    /// One keyboard event: the key code, whether it went down, and which
-    /// modifiers were held before it.
-    pub(crate) fn key(&mut self, vk: u32, down: bool, held_before: u8) -> Outcome {
-        let held = match modifier_bit(vk) {
-            Some(bit) if down => held_before | bit,
-            Some(bit) => held_before & !bit,
-            None => held_before,
+    /// One keyboard event: the key code, whether it went down, and (asked for
+    /// only when it matters) which modifiers were held before it. The check
+    /// is a system call, and this runs for every key in every game, so almost
+    /// every event must be answered without it.
+    pub(crate) fn key(&mut self, vk: u32, down: bool, held_before: impl FnOnce() -> u8) -> Outcome {
+        let held_after = |before: u8| match modifier_bit(vk) {
+            Some(bit) if down => before | bit,
+            Some(bit) => before & !bit,
+            None => before,
         };
         if vk == self.vk {
             if down {
@@ -251,7 +253,7 @@ impl Tracker {
                         swallow: true,
                     };
                 }
-                if held & self.modifiers == self.modifiers {
+                if held_after(held_before()) & self.modifiers == self.modifiers {
                     self.active = true;
                     return Outcome {
                         event: Some(HotkeyEvent::Pressed),
@@ -272,7 +274,7 @@ impl Tracker {
         }
         // Letting go of a modifier ends the shortcut even if the key is still
         // down, so a stuck listening state is not possible.
-        if self.active && held & self.modifiers != self.modifiers {
+        if self.active && held_after(held_before()) & self.modifiers != self.modifiers {
             self.active = false;
             return Outcome {
                 event: Some(HotkeyEvent::Released),
@@ -357,38 +359,38 @@ mod tests {
     fn holding_the_shortcut_presses_once_and_letting_go_releases_once() {
         let mut tracker = tracker();
         // Modifiers on their own do nothing.
-        assert_eq!(tracker.key(0xA2, true, 0).event, None);
-        assert_eq!(tracker.key(0xA4, true, CTRL).event, None);
-        let press = tracker.key(0x20, true, CTRL | ALT);
+        assert_eq!(tracker.key(0xA2, true, || 0).event, None);
+        assert_eq!(tracker.key(0xA4, true, || CTRL).event, None);
+        let press = tracker.key(0x20, true, || CTRL | ALT);
         assert_eq!(press.event, Some(HotkeyEvent::Pressed));
         assert!(press.swallow);
         // Holding sends repeats, which neither fire nor reach other apps.
-        let repeat = tracker.key(0x20, true, CTRL | ALT);
+        let repeat = tracker.key(0x20, true, || CTRL | ALT);
         assert_eq!(repeat.event, None);
         assert!(repeat.swallow);
-        let release = tracker.key(0x20, false, CTRL | ALT);
+        let release = tracker.key(0x20, false, || CTRL | ALT);
         assert_eq!(release.event, Some(HotkeyEvent::Released));
         assert!(release.swallow);
         // The key does nothing once released.
-        assert_eq!(tracker.key(0x20, false, CTRL | ALT).event, None);
+        assert_eq!(tracker.key(0x20, false, || CTRL | ALT).event, None);
     }
 
     #[test]
     fn the_key_alone_or_with_the_wrong_modifiers_is_left_alone() {
         let mut tracker = tracker();
         for held in [0, CTRL, ALT, SHIFT, CTRL | SHIFT] {
-            let outcome = tracker.key(0x20, true, held);
+            let outcome = tracker.key(0x20, true, || held);
             assert_eq!(outcome.event, None, "held {held}");
             assert!(!outcome.swallow, "held {held}");
         }
         // The key-up of a press that never started is not ours either.
-        assert!(!tracker.key(0x20, false, 0).swallow);
+        assert!(!tracker.key(0x20, false, || 0).swallow);
     }
 
     #[test]
     fn extra_modifiers_do_not_stop_the_shortcut() {
         let mut tracker = tracker();
-        let press = tracker.key(0x20, true, CTRL | ALT | SHIFT);
+        let press = tracker.key(0x20, true, || CTRL | ALT | SHIFT);
         assert_eq!(press.event, Some(HotkeyEvent::Pressed));
     }
 
@@ -396,24 +398,27 @@ mod tests {
     fn letting_go_of_a_modifier_first_still_ends_listening() {
         let mut tracker = tracker();
         assert_eq!(
-            tracker.key(0x20, true, CTRL | ALT).event,
+            tracker.key(0x20, true, || CTRL | ALT).event,
             Some(HotkeyEvent::Pressed)
         );
         // Alt (left) comes up while the key is still down.
-        let outcome = tracker.key(0xA4, false, CTRL | ALT);
+        let outcome = tracker.key(0xA4, false, || CTRL | ALT);
         assert_eq!(outcome.event, Some(HotkeyEvent::Released));
         assert!(!outcome.swallow, "the modifier's own event passes through");
         // The key's later release is not reported again.
-        assert_eq!(tracker.key(0x20, false, CTRL).event, None);
+        assert_eq!(tracker.key(0x20, false, || CTRL).event, None);
     }
 
     #[test]
     fn a_function_key_works_alone() {
         let hotkey = Hotkey::from_keys(false, false, false, false, "f9").unwrap();
         let mut tracker = Tracker::new(&hotkey).unwrap();
-        assert_eq!(tracker.key(0x78, true, 0).event, Some(HotkeyEvent::Pressed));
         assert_eq!(
-            tracker.key(0x78, false, 0).event,
+            tracker.key(0x78, true, || 0).event,
+            Some(HotkeyEvent::Pressed)
+        );
+        assert_eq!(
+            tracker.key(0x78, false, || 0).event,
             Some(HotkeyEvent::Released)
         );
     }

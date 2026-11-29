@@ -137,9 +137,9 @@ impl HomePage {
                 this.handle_top_event(event, cx)
             }),
             cx.observe(&top, |_, _, cx| cx.notify()),
-            // The shortcuts follow the library and the player.
+            // The shortcuts follow the library. They do not read the player,
+            // which redraws every second while a song plays.
             cx.observe(&services::AppServices::library(cx), |_, _, cx| cx.notify()),
-            cx.observe(&services::AppServices::player(cx), |_, _, cx| cx.notify()),
         ];
         Self {
             backend,
