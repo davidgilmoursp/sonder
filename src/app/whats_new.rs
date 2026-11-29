@@ -44,6 +44,13 @@ const MONTHS: &[Month] = &[
                 date: "Nov 28, 2026",
                 releases: &[
                     Release {
+                        version: "0.8.83",
+                        notes: &[Note(
+                            Better,
+                            "Under the hood: updated the database engine (SQLite 3.54) and several libraries for speed and security fixes. Nothing changes in how Sonder looks or works.",
+                        )],
+                    },
+                    Release {
                         version: "0.8.82",
                         notes: &[
                             Note(

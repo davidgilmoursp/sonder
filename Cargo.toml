@@ -1,6 +1,6 @@
 [package]
 name = "cadence"
-version = "0.8.82"
+version = "0.8.83"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/parentless/sonder"
@@ -36,7 +36,7 @@ reqwest = { package = "gpui-pre-reqwest", version = "0.12.15", default-features 
 ringbuf = "0.5"
 rubato = "5"
 rust-embed = { version = "8", features = ["debug-embed"] }
-rusqlite = { version = "0.40", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tokio = { version = "1.54", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
