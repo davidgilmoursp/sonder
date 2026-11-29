@@ -44,6 +44,27 @@ const MONTHS: &[Month] = &[
                 date: "Nov 28, 2026",
                 releases: &[
                     Release {
+                        version: "0.8.82",
+                        notes: &[
+                            Note(
+                                New,
+                                "Voice play: say “Sonder volume 40” to set the volume, from 0 to 100.",
+                            ),
+                            Note(
+                                Better,
+                                "Voice play now only listens when you start with “Sonder”. Anything else is ignored, so a nearby conversation cannot start a song.",
+                            ),
+                            Note(
+                                Better,
+                                "A song or file on this computer that matches what you said now plays before liked songs or Spotify results.",
+                            ),
+                            Note(
+                                Better,
+                                "The sidebar no longer shows the version line and the rule above What’s new.",
+                            ),
+                        ],
+                    },
+                    Release {
                         version: "0.8.81",
                         notes: &[
                             Note(
