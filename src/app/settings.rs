@@ -504,7 +504,7 @@ impl Settings {
             .child(Self::playback_setting_row(
                 palette,
                 "Play by voice",
-                "Hold the shortcut, say a song and its artist, then let go. Sonder searches Spotify and plays it, even while another app or a game is in front.",
+                "Hold the shortcut, say “Sonder play”, a song and its artist, then let go. Sonder plays it from your files or library, or from Spotify, even while another app or a game is in front.",
                 components::focus_ring_around(
                     palette,
                     &self.voice_focus,
@@ -651,7 +651,7 @@ impl Settings {
                             .text_size(tokens::BODY_TEXT)
                             .line_height(relative(1.45))
                             .text_color(rgb(palette.text_muted))
-                            .child("Hold the shortcut and say:"),
+                            .child("Hold the shortcut and start with “Sonder”. Without it, nothing is heard."),
                     )
                     .child(
                         v_flex()
@@ -661,7 +661,8 @@ impl Settings {
                             .text_color(rgb(palette.text_muted))
                             .child("“Sonder play” resumes. Add a song to play it.")
                             .child("“Sonder pause” pauses.")
-                            .child("“Sonder skip” skips."),
+                            .child("“Sonder skip” skips.")
+                            .child("“Sonder volume 40” sets the volume."),
                     )
                     .child(
                         div()

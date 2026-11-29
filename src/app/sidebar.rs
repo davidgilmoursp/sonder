@@ -103,9 +103,6 @@ struct RowTransition {
 /// One line of section-label text: the body size times GPUI's default line height.
 const SECTION_LABEL_HEIGHT: Rems = Rems(0.8125 * 1.618_034);
 
-/// One line of caption text: the caption size times GPUI's default line height.
-const CAPTION_LINE_HEIGHT: Rems = Rems(0.6875 * 1.618_034);
-
 /// Shrinks `block` toward nothing as `progress` falls from 1, and takes back the
 /// flex gap that followed it, so the rows below slide up instead of jumping.
 /// At rest (progress 1) it adds nothing.
@@ -515,7 +512,7 @@ impl Sidebar {
     }
 
     /// The foot of the rail: What's new, with a pill while this version's
-    /// notes are unopened (a dot when the rail is collapsed), and the version.
+    /// notes are unopened (a dot when the rail is collapsed).
     fn whats_new_footer(
         &self,
         transition: &RowTransition,
@@ -631,32 +628,9 @@ impl Sidebar {
             .flex()
             .flex_col()
             .pt_2()
-            .border_t_1()
-            .border_color(rgb(palette.border))
             // Opening the notes dismisses the row until the next update; Settings
             // keeps a way back. It stays while the notes are the open page.
             .when(unseen || selected, |footer| footer.child(row))
-            // Mounted while the rail moves, on one line and fading with it, so it
-            // never wraps into the narrow rail and then unwraps as the rail opens.
-            .when(!collapsed || progress > 0.001, |footer| {
-                footer.child(
-                    collapsing(
-                        div().child(
-                            div()
-                                .px_3()
-                                .pb_1()
-                                .whitespace_nowrap()
-                                .text_size(tokens::CAPTION_TEXT)
-                                .text_color(rgb(palette.text_muted))
-                                .child(concat!("Sonder ", env!("CARGO_PKG_VERSION"))),
-                        ),
-                        progress,
-                        CAPTION_LINE_HEIGHT + Rems(0.25),
-                        Rems(0.),
-                    )
-                    .opacity(progress),
-                )
-            })
             .into_any_element()
     }
 

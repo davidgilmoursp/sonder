@@ -21,8 +21,9 @@ const MIN_AUDIO_CTX: i32 = 384;
 
 /// What the model is told before it listens.
 pub(crate) fn prompt(names: &[String]) -> String {
-    let mut text =
-        String::from("Sonder, play a song. Song title by artist. Sonder pause. Sonder skip.");
+    let mut text = String::from(
+        "Sonder, play a song. Song title by artist. Sonder pause. Sonder skip. Sonder volume 50.",
+    );
     if names.is_empty() {
         return text;
     }

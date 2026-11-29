@@ -88,34 +88,85 @@ pub(crate) enum Command {
     Play,
     Pause,
     Skip,
+    /// A volume from 0 to 100.
+    Volume(u8),
 }
 
 /// How the model may hear "Sonder". Close misspellings are caught by sound.
 const WAKE_WORDS: &[&str] = &["sonder", "thunder", "sundar", "sandor", "sounder"];
 
-/// Drops a leading "Sonder" (or a near miss) when it addresses the app, which
-/// is when what follows is a command or begins a request.
-fn without_wake(text: &str) -> &str {
-    let Some((first, rest)) = text.split_once(' ') else {
-        return text;
-    };
+/// What follows the wake word, or `None` when "Sonder" was not said first:
+/// then nothing was meant for the app and nothing is done. Close mishearings
+/// of the name count.
+pub(crate) fn addressed(transcript: &str) -> Option<String> {
+    let lowered = strip_noise(transcript).to_lowercase();
+    let text = lowered.split_whitespace().collect::<Vec<_>>().join(" ");
+    let text = trim_punctuation(&text);
+    let (first, rest) = text.split_once(' ').unwrap_or((text, ""));
     let first = trim_punctuation(first);
     let close = first.chars().count() >= 4
         && (WAKE_WORDS.contains(&first)
             || similarity("sonder", first) >= 0.7
             || sound("sonder") == sound(first));
-    if !close {
-        return text;
-    }
-    let rest = trim_punctuation(rest);
-    let begins_a_request = LEAD_INS.iter().any(|lead| {
-        rest.strip_prefix(lead)
-            .is_some_and(|after| after.is_empty() || after.starts_with(' '))
-    });
-    if begins_a_request || command_of(rest).is_some() {
-        rest
-    } else {
-        text
+    close.then(|| trim_punctuation(rest).to_owned())
+}
+
+/// A number said as digits ("50") or in words ("fifty", "one hundred").
+fn number(words: &[&str]) -> Option<u8> {
+    const ONES: [&str; 20] = [
+        "zero",
+        "one",
+        "two",
+        "three",
+        "four",
+        "five",
+        "six",
+        "seven",
+        "eight",
+        "nine",
+        "ten",
+        "eleven",
+        "twelve",
+        "thirteen",
+        "fourteen",
+        "fifteen",
+        "sixteen",
+        "seventeen",
+        "eighteen",
+        "nineteen",
+    ];
+    const TENS: [&str; 8] = [
+        "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
+    ];
+    // "percent" and "a" ("a hundred") add nothing.
+    let words: Vec<&str> = words
+        .iter()
+        .copied()
+        .filter(|word| !matches!(*word, "percent" | "a" | "and" | "to" | "at"))
+        .collect();
+    match words.as_slice() {
+        [] => None,
+        [only] => {
+            if let Ok(value) = only.parse::<u32>() {
+                return u8::try_from(value).ok().filter(|value| *value <= 100);
+            }
+            if *only == "hundred" {
+                return Some(100);
+            }
+            if let Some(at) = ONES.iter().position(|word| word == only) {
+                return Some(at as u8);
+            }
+            TENS.iter()
+                .position(|word| word == only)
+                .map(|at| (at as u8 + 2) * 10)
+        }
+        ["one", "hundred"] => Some(100),
+        [tens, ones] => {
+            let tens = TENS.iter().position(|word| word == tens)? as u8 + 2;
+            let ones = ONES[1..10].iter().position(|word| word == ones)? as u8 + 1;
+            Some(tens * 10 + ones)
+        }
+        _ => None,
     }
 }
 
@@ -130,6 +181,14 @@ fn command_of(text: &str) -> Option<Command> {
         said.pop();
     }
     let said: Vec<&str> = said.iter().map(String::as_str).collect();
+    if let ["volume" | "set", rest @ ..] = said.as_slice() {
+        // "set volume to 40" and "volume 40".
+        let rest = match rest {
+            ["volume", rest @ ..] => rest,
+            rest => rest,
+        };
+        return number(rest).map(Command::Volume);
+    }
     match said.as_slice() {
         ["play"] | ["resume"] | ["continue"] | ["unpause"] | ["keep", "playing"] => {
             Some(Command::Play)
@@ -142,13 +201,13 @@ fn command_of(text: &str) -> Option<Command> {
     }
 }
 
-/// "Sonder pause", "skip", "play": a word for the player, not a song. "Play"
-/// alone carries on where it was; anything after "play" is a song to look up.
-pub(crate) fn command(transcript: &str) -> Option<Command> {
-    let lowered = strip_noise(transcript).to_lowercase();
+/// "pause", "skip", "volume 40", "play": a word for the player, not a song.
+/// `text` is what followed "Sonder". "Play" alone carries on where it was;
+/// anything after "play" is a song to look up.
+pub(crate) fn command(text: &str) -> Option<Command> {
+    let lowered = strip_noise(text).to_lowercase();
     let text = lowered.split_whitespace().collect::<Vec<_>>().join(" ");
-    let text = trim_punctuation(&text);
-    command_of(without_wake(text))
+    command_of(trim_punctuation(&text))
 }
 
 /// Reads "play blinding lights by the weeknd" as a title and an artist.
@@ -157,7 +216,6 @@ pub(crate) fn parse(transcript: &str) -> Option<Request> {
     let lowered = strip_noise(transcript).to_lowercase();
     let mut text = lowered.split_whitespace().collect::<Vec<_>>().join(" ");
     text = trim_punctuation(&text).to_owned();
-    text = without_wake(&text).to_owned();
     for lead in LEAD_INS {
         if let Some(rest) = text.strip_prefix(lead)
             && (rest.is_empty() || rest.starts_with(|c: char| !c.is_alphanumeric()))
@@ -382,6 +440,9 @@ pub(crate) fn pick(request: &Request, tracks: &[Track]) -> Option<usize> {
 /// word asked for found, and the artist too when one was named. Short of
 /// that the request goes to Spotify.
 const KNOWN_CONFIDENCE: f32 = 2.55;
+/// What a file on this computer must score to be played before anything else:
+/// most of what was said, not all of it.
+const LOCAL_CONFIDENCE: f32 = 2.2;
 /// The most that liking or often playing a song can add. Less than one
 /// unwanted version word costs, so a better match always wins.
 const MAX_FAMILIARITY: f32 = 0.6;
@@ -399,6 +460,20 @@ pub(crate) struct Known<'a> {
 /// without Spotify. `None` means "search instead".
 pub(crate) fn pick_known(request: &Request, known: &Known<'_>) -> Option<Track> {
     use std::collections::HashMap;
+
+    // Files on this computer come first, and a close match is enough: they are
+    // there because the listener put them there, and a name like "denver sped"
+    // is more likely theirs than a song of that name on Spotify.
+    let mut local_best: Option<(&Track, f32)> = None;
+    for track in known.local {
+        let value = score(request, track);
+        if value >= LOCAL_CONFIDENCE && local_best.is_none_or(|(_, top)| value > top + 0.001) {
+            local_best = Some((track, value));
+        }
+    }
+    if let Some((track, _)) = local_best {
+        return Some(track.clone());
+    }
 
     // The same song in several lists is one candidate that is more familiar.
     let mut familiarity: HashMap<String, (&Track, f32)> = HashMap::new();
@@ -635,9 +710,9 @@ mod tests {
         let many = vec![cover.clone(); 4];
         let known = Known {
             liked: &[],
-            favorites: &[],
+            favorites: std::slice::from_ref(&original),
             recent: &many,
-            local: std::slice::from_ref(&original),
+            local: &[],
         };
         assert_eq!(
             pick_known(&request, &known).map(|track| track.source_id),
@@ -720,32 +795,70 @@ mod tests {
     }
 
     #[test]
+    fn nothing_is_heard_unless_sonder_comes_first() {
+        assert_eq!(addressed("play blinding lights"), None);
+        assert_eq!(addressed("pause"), None);
+        assert_eq!(addressed("volume 40"), None);
+        assert_eq!(addressed("hey sonder pause"), None);
+        assert_eq!(addressed("Sonder, play."), Some("play".into()));
+        assert_eq!(
+            addressed("Sunder pause please"),
+            Some("pause please".into())
+        );
+        assert_eq!(addressed("sonder"), Some(String::new()));
+    }
+
+    #[test]
     fn sonder_and_a_word_is_a_command_for_the_player() {
-        for (said, command) in [
-            ("Sonder play", Command::Play),
-            ("Sonder, play.", Command::Play),
-            ("sonder resume", Command::Play),
-            ("Sonder pause", Command::Pause),
-            ("Sunder pause please", Command::Pause),
-            ("sonder skip", Command::Skip),
-            ("Sonder, skip this song", Command::Skip),
-            ("skip", Command::Skip),
-            ("pause", Command::Pause),
+        for (said, expected) in [
+            ("play", Command::Play),
+            ("resume", Command::Play),
+            ("pause please", Command::Pause),
+            ("skip this song", Command::Skip),
+            ("next", Command::Skip),
+            ("volume 100", Command::Volume(100)),
+            ("volume 10", Command::Volume(10)),
+            ("Volume ten.", Command::Volume(10)),
+            ("volume fifty", Command::Volume(50)),
+            ("volume forty five", Command::Volume(45)),
+            ("volume one hundred", Command::Volume(100)),
+            ("set volume to 30 percent", Command::Volume(30)),
+            ("volume zero", Command::Volume(0)),
         ] {
-            assert_eq!(super::command(said), Some(command), "{said}");
+            assert_eq!(command(said), Some(expected), "{said}");
         }
     }
 
     #[test]
     fn a_song_after_play_is_a_song_not_a_command() {
-        assert_eq!(super::command("Sonder play blinding lights"), None);
-        assert_eq!(super::command("play wonder by shawn mendes"), None);
-        assert_eq!(super::command("skipping stones"), None);
-        let request = parse("Sonder play blinding lights by the weeknd").unwrap();
+        assert_eq!(command("play blinding lights"), None);
+        assert_eq!(command("skipping stones"), None);
+        assert_eq!(command("volume"), None);
+        assert_eq!(command("volume 150"), None);
+        let request = parse("play blinding lights by the weeknd").unwrap();
         assert_eq!(request.title, "blinding lights");
         assert_eq!(request.artist.as_deref(), Some("the weeknd"));
-        // A song that starts like the wake word is left alone.
-        assert_eq!(parse("wonder by shawn mendes").unwrap().title, "wonder");
-        assert_eq!(parse("sonder").unwrap().title, "sonder");
+    }
+
+    #[test]
+    fn a_local_file_beats_a_better_known_song_when_it_is_close() {
+        let liked = vec![track("Denver", "Jack Harlow", "Album")];
+        let local = vec![Track {
+            provider: Provider::Local,
+            spotify_uri: None,
+            ..track("Denver (sped up)", "", "")
+        }];
+        let known = Known {
+            liked: &liked,
+            favorites: &[],
+            recent: &[],
+            local: &local,
+        };
+        // Heard "sped" without the rest of the title: the file still wins.
+        let found = pick_known(&parse("denver sped").unwrap(), &known).unwrap();
+        assert_eq!(found.title, "Denver (sped up)");
+        // A different song is not taken for the file.
+        let found = pick_known(&parse("denver by jack harlow").unwrap(), &known).unwrap();
+        assert_eq!(found.title, "Denver");
     }
 }

@@ -414,6 +414,17 @@ impl Player {
         cx.notify();
     }
 
+    /// Sets the volume from a spoken percentage.
+    pub(super) fn set_volume_percent(&mut self, percent: u8, cx: &mut Context<Self>) {
+        self.volume = f32::from(percent.min(100)) / 100.;
+        if self.volume > 0. {
+            self.volume_before_mute = self.volume;
+        }
+        self.deliver(BackendCommand::SetVolume(self.volume), cx);
+        self.remember_volume(cx);
+        cx.notify();
+    }
+
     pub(super) fn begin_volume_drag(
         &mut self,
         pointer_x: Pixels,

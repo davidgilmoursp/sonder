@@ -366,12 +366,21 @@ impl VoicePlay {
                     "voice: heard {transcript:?} {:?} after release",
                     released.elapsed()
                 );
-                // "Sonder pause", "skip", "play": the player itself, not a song.
-                if let Some(command) = query::command(&transcript) {
-                    let line = match command {
-                        query::Command::Play => "Playing.",
-                        query::Command::Pause => "Paused.",
-                        query::Command::Skip => "Skipped.",
+                // Only what follows "Sonder" is for the app.
+                let spoken = match query::addressed(&transcript) {
+                    Some(spoken) => spoken,
+                    None if transcript.trim().is_empty() => {
+                        return Err("Didn't catch that.".into());
+                    }
+                    None => return Err("Say “Sonder” first.".into()),
+                };
+                // "pause", "skip", "volume 40", "play": the player itself.
+                if let Some(command) = query::command(&spoken) {
+                    let line: SharedString = match command {
+                        query::Command::Play => "Playing.".into(),
+                        query::Command::Pause => "Paused.".into(),
+                        query::Command::Skip => "Skipped.".into(),
+                        query::Command::Volume(percent) => format!("Volume {percent}.").into(),
                     };
                     let done = this
                         .update(cx, |voice, cx| {
@@ -381,18 +390,23 @@ impl VoicePlay {
                                         query::Command::Play => player.set_playing(true, cx),
                                         query::Command::Pause => player.set_playing(false, cx),
                                         query::Command::Skip => player.next(cx),
+                                        query::Command::Volume(percent) => {
+                                            player.set_volume_percent(percent, cx)
+                                        }
                                     }
-                                    player.now_playing().is_some()
+                                    // Volume needs no song; the rest need one.
+                                    matches!(command, query::Command::Volume(_))
+                                        || player.now_playing().is_some()
                                 })
                         })
                         .map_err(|_| SharedString::default())?;
                     return if done {
-                        Ok(Some(line.into()))
+                        Ok(Some(line))
                     } else {
                         Err("Nothing is playing yet.".into())
                     };
                 }
-                let request = query::parse(&transcript).ok_or_else(|| {
+                let request = query::parse(&spoken).ok_or_else(|| {
                     SharedString::from(if transcript.trim().is_empty() {
                         "Didn't catch that.".to_owned()
                     } else {
