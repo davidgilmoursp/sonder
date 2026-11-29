@@ -82,12 +82,82 @@ fn trim_punctuation(text: &str) -> &str {
     text.trim_matches(|c: char| !c.is_alphanumeric())
 }
 
+/// What was said besides a song: a word for the player itself.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Command {
+    Play,
+    Pause,
+    Skip,
+}
+
+/// How the model may hear "Sonder". Close misspellings are caught by sound.
+const WAKE_WORDS: &[&str] = &["sonder", "thunder", "sundar", "sandor", "sounder"];
+
+/// Drops a leading "Sonder" (or a near miss) when it addresses the app, which
+/// is when what follows is a command or begins a request.
+fn without_wake(text: &str) -> &str {
+    let Some((first, rest)) = text.split_once(' ') else {
+        return text;
+    };
+    let first = trim_punctuation(first);
+    let close = first.chars().count() >= 4
+        && (WAKE_WORDS.contains(&first)
+            || similarity("sonder", first) >= 0.7
+            || sound("sonder") == sound(first));
+    if !close {
+        return text;
+    }
+    let rest = trim_punctuation(rest);
+    let begins_a_request = LEAD_INS.iter().any(|lead| {
+        rest.strip_prefix(lead)
+            .is_some_and(|after| after.is_empty() || after.starts_with(' '))
+    });
+    if begins_a_request || command_of(rest).is_some() {
+        rest
+    } else {
+        text
+    }
+}
+
+fn command_of(text: &str) -> Option<Command> {
+    let mut said = words(text);
+    while said.last().is_some_and(|word| {
+        matches!(
+            word.as_str(),
+            "please" | "now" | "song" | "track" | "this" | "it"
+        )
+    }) {
+        said.pop();
+    }
+    let said: Vec<&str> = said.iter().map(String::as_str).collect();
+    match said.as_slice() {
+        ["play"] | ["resume"] | ["continue"] | ["unpause"] | ["keep", "playing"] => {
+            Some(Command::Play)
+        }
+        ["pause"] | ["stop"] | ["hold"] | ["pause", "music"] | ["stop", "music"] => {
+            Some(Command::Pause)
+        }
+        ["skip"] | ["next"] | ["skip", "ahead"] => Some(Command::Skip),
+        _ => None,
+    }
+}
+
+/// "Sonder pause", "skip", "play": a word for the player, not a song. "Play"
+/// alone carries on where it was; anything after "play" is a song to look up.
+pub(crate) fn command(transcript: &str) -> Option<Command> {
+    let lowered = strip_noise(transcript).to_lowercase();
+    let text = lowered.split_whitespace().collect::<Vec<_>>().join(" ");
+    let text = trim_punctuation(&text);
+    command_of(without_wake(text))
+}
+
 /// Reads "play blinding lights by the weeknd" as a title and an artist.
 /// `None` when nothing that sounds like a song was said.
 pub(crate) fn parse(transcript: &str) -> Option<Request> {
     let lowered = strip_noise(transcript).to_lowercase();
     let mut text = lowered.split_whitespace().collect::<Vec<_>>().join(" ");
     text = trim_punctuation(&text).to_owned();
+    text = without_wake(&text).to_owned();
     for lead in LEAD_INS {
         if let Some(rest) = text.strip_prefix(lead)
             && (rest.is_empty() || rest.starts_with(|c: char| !c.is_alphanumeric()))
@@ -647,5 +717,35 @@ mod tests {
         assert_eq!(similarity("son", "seen"), 0.);
         assert_eq!(similarity("in", "on"), 0.);
         assert_eq!(similarity("love", "hate"), 0.);
+    }
+
+    #[test]
+    fn sonder_and_a_word_is_a_command_for_the_player() {
+        for (said, command) in [
+            ("Sonder play", Command::Play),
+            ("Sonder, play.", Command::Play),
+            ("sonder resume", Command::Play),
+            ("Sonder pause", Command::Pause),
+            ("Sunder pause please", Command::Pause),
+            ("sonder skip", Command::Skip),
+            ("Sonder, skip this song", Command::Skip),
+            ("skip", Command::Skip),
+            ("pause", Command::Pause),
+        ] {
+            assert_eq!(super::command(said), Some(command), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_song_after_play_is_a_song_not_a_command() {
+        assert_eq!(super::command("Sonder play blinding lights"), None);
+        assert_eq!(super::command("play wonder by shawn mendes"), None);
+        assert_eq!(super::command("skipping stones"), None);
+        let request = parse("Sonder play blinding lights by the weeknd").unwrap();
+        assert_eq!(request.title, "blinding lights");
+        assert_eq!(request.artist.as_deref(), Some("the weeknd"));
+        // A song that starts like the wake word is left alone.
+        assert_eq!(parse("wonder by shawn mendes").unwrap().title, "wonder");
+        assert_eq!(parse("sonder").unwrap().title, "sonder");
     }
 }

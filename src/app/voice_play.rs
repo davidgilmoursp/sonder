@@ -366,6 +366,32 @@ impl VoicePlay {
                     "voice: heard {transcript:?} {:?} after release",
                     released.elapsed()
                 );
+                // "Sonder pause", "skip", "play": the player itself, not a song.
+                if let Some(command) = query::command(&transcript) {
+                    let line = match command {
+                        query::Command::Play => "Playing.",
+                        query::Command::Pause => "Paused.",
+                        query::Command::Skip => "Skipped.",
+                    };
+                    let done = this
+                        .update(cx, |voice, cx| {
+                            voice.generation == generation
+                                && player.update(cx, |player, cx| {
+                                    match command {
+                                        query::Command::Play => player.set_playing(true, cx),
+                                        query::Command::Pause => player.set_playing(false, cx),
+                                        query::Command::Skip => player.next(cx),
+                                    }
+                                    player.now_playing().is_some()
+                                })
+                        })
+                        .map_err(|_| SharedString::default())?;
+                    return if done {
+                        Ok(Some(line.into()))
+                    } else {
+                        Err("Nothing is playing yet.".into())
+                    };
+                }
                 let request = query::parse(&transcript).ok_or_else(|| {
                     SharedString::from(if transcript.trim().is_empty() {
                         "Didn't catch that.".to_owned()

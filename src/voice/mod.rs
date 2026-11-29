@@ -36,7 +36,7 @@ impl Default for Config {
         Self {
             enabled: false,
             hotkey: Hotkey::default(),
-            model: Model::Standard,
+            model: Model::Fast,
             animation: false,
         }
     }

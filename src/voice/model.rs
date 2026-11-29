@@ -18,16 +18,17 @@ use std::{
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Model {
-    /// The smallest and quickest. Names are where it slips.
+    /// The smallest and lightest: whisper.cpp's tiny model. Names are where it
+    /// slips.
     Fast,
-    /// Good for clear speech.
-    Standard,
-    /// Better with unusual names, a little slower and larger.
-    Accurate,
-    /// NVIDIA's Parakeet v3: the most accurate, and the largest.
+    /// NVIDIA's Parakeet v3, shown as "Standard".
     Parakeet,
-    /// NVIDIA's Parakeet Unified: English only, and tuned for it.
+    /// NVIDIA's Parakeet Unified, English only, shown as "Accurate".
     ParakeetUnified,
+    /// Earlier choices, kept for anyone who already has one. They are listed
+    /// only while installed or chosen.
+    WhisperBase,
+    WhisperSmall,
 }
 
 /// One file of a model.
@@ -172,17 +173,22 @@ pub(crate) const RUNTIME_DLL: &str = "onnxruntime.dll";
 impl Model {
     pub(crate) const ALL: [Self; 5] = [
         Self::Fast,
-        Self::Standard,
-        Self::Accurate,
         Self::Parakeet,
         Self::ParakeetUnified,
+        Self::WhisperBase,
+        Self::WhisperSmall,
     ];
+
+    /// Whether Settings offers it to everyone, not only to those who have it.
+    pub(crate) fn is_current(self) -> bool {
+        !matches!(self, Self::WhisperBase | Self::WhisperSmall)
+    }
 
     pub(crate) fn key(self) -> &'static str {
         match self {
             Self::Fast => "fast",
-            Self::Standard => "standard",
-            Self::Accurate => "accurate",
+            Self::WhisperBase => "standard",
+            Self::WhisperSmall => "accurate",
             Self::Parakeet => "parakeet",
             Self::ParakeetUnified => "parakeet-unified",
         }
@@ -195,33 +201,33 @@ impl Model {
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Fast => "Fast",
-            Self::Standard => "Standard",
-            Self::Accurate => "Accurate",
-            Self::Parakeet => "Parakeet v3",
-            Self::ParakeetUnified => "Parakeet Unified English",
+            Self::Parakeet => "Standard",
+            Self::ParakeetUnified => "Accurate",
+            Self::WhisperBase => "Whisper base",
+            Self::WhisperSmall => "Whisper small",
         }
     }
 
     /// What it is good at, for Settings.
     pub(crate) fn detail(self) -> &'static str {
         match self {
-            Self::Fast => "Smallest and quickest. Can slip on unusual names.",
-            Self::Standard => "Quick, and good for clear speech.",
-            Self::Accurate => "Better with unusual names. A little slower.",
+            Self::Fast => "Smallest and lightest. Can slip on unusual names.",
             Self::Parakeet => {
-                "NVIDIA's most accurate model, and fast. Needs about 1.3 GB of memory for the second it works."
+                "NVIDIA Parakeet v3. Quick and accurate. Uses about 1.3 GB of memory while it works."
             }
             Self::ParakeetUnified => {
-                "NVIDIA's English-only Parakeet, tuned for English speech with punctuation. Needs about 1.3 GB of memory for the second it works."
+                "NVIDIA Parakeet Unified English. Made for English. Uses about 1.3 GB of memory while it works."
             }
+            Self::WhisperBase => "An earlier choice: quick, and good for clear speech.",
+            Self::WhisperSmall => "An earlier choice: better with unusual names.",
         }
     }
 
     fn parts(self) -> &'static [Part] {
         match self {
             Self::Fast => &FAST,
-            Self::Standard => &STANDARD,
-            Self::Accurate => &ACCURATE,
+            Self::WhisperBase => &STANDARD,
+            Self::WhisperSmall => &ACCURATE,
             Self::Parakeet => &PARAKEET_FILES,
             Self::ParakeetUnified => &UNIFIED_FILES,
         }
@@ -438,8 +444,8 @@ mod tests {
             }
         }
         assert_ne!(
-            Model::Standard.parts()[0].sha256,
-            Model::Accurate.parts()[0].sha256
+            Model::WhisperBase.parts()[0].sha256,
+            Model::WhisperSmall.parts()[0].sha256
         );
         assert_eq!(Model::from_key("huge"), None);
     }
@@ -447,7 +453,7 @@ mod tests {
     #[test]
     fn a_single_file_model_is_a_file_and_parakeet_is_a_folder() {
         assert!(
-            path(Model::Standard)
+            path(Model::WhisperBase)
                 .unwrap()
                 .ends_with("ggml-base.en-q5_1.bin")
         );
@@ -481,8 +487,8 @@ mod tests {
     #[test]
     fn sizes_read_in_megabytes() {
         assert_eq!(Model::Fast.size_label(), "32 MB");
-        assert_eq!(Model::Standard.size_label(), "60 MB");
-        assert_eq!(Model::Accurate.size_label(), "190 MB");
+        assert_eq!(Model::WhisperBase.size_label(), "60 MB");
+        assert_eq!(Model::WhisperSmall.size_label(), "190 MB");
         assert_eq!(megabytes(0), "0 MB");
         // Windows also fetches the runtime library.
         let unified = Model::ParakeetUnified.bytes();

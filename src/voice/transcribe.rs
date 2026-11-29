@@ -21,7 +21,8 @@ const MIN_AUDIO_CTX: i32 = 384;
 
 /// What the model is told before it listens.
 pub(crate) fn prompt(names: &[String]) -> String {
-    let mut text = String::from("Play a song. Song title by artist.");
+    let mut text =
+        String::from("Sonder, play a song. Song title by artist. Sonder pause. Sonder skip.");
     if names.is_empty() {
         return text;
     }
@@ -189,7 +190,7 @@ mod tests {
 
     #[test]
     fn the_prompt_lists_names_up_to_its_limit() {
-        assert_eq!(prompt(&[]), "Play a song. Song title by artist.");
+        assert!(prompt(&[]).starts_with("Sonder, play a song."));
         let few = prompt(&["glaive".into(), "2hollis".into()]);
         assert!(few.ends_with("Artists: glaive, 2hollis."));
         let many: Vec<String> = (0..200).map(|index| format!("Artist {index}")).collect();

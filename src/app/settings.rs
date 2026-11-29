@@ -485,6 +485,15 @@ impl Settings {
         } else {
             config.hotkey.label()
         };
+        let shown_models: Vec<crate::voice::Model> = {
+            let voice = self.voice.read(cx);
+            crate::voice::Model::ALL
+                .into_iter()
+                .filter(|model| {
+                    model.is_current() || config.model == *model || voice.installed(*model)
+                })
+                .collect()
+        };
         let card = div()
             .mt_4()
             .rounded_2xl()
@@ -634,7 +643,7 @@ impl Settings {
                             .text_xs()
                             .font_weight(gpui_kit::FontWeight::MEDIUM)
                             .text_color(rgb(palette.text))
-                            .child("Speech model"),
+                            .child("Voice commands"),
                     )
                     .child(
                         div()
@@ -642,11 +651,36 @@ impl Settings {
                             .text_size(tokens::BODY_TEXT)
                             .line_height(relative(1.45))
                             .text_color(rgb(palette.text_muted))
-                            .child("This is what turns your voice into words. It runs entirely on this computer, and only while you hold the shortcut: it loads as you start speaking and is gone from memory as soon as it has your words. Your voice is never sent anywhere or saved. Fast, Standard and Accurate are whisper.cpp models for English. Parakeet v3 and Parakeet Unified English are NVIDIA's: more accurate and also quick, but larger, and each needs about 1.3 GB of memory for the second it works. It also downloads Microsoft's ONNX Runtime library. Everything is downloaded once, from Hugging Face and PyPI."),
+                            .child("Hold the shortcut and say:"),
+                    )
+                    .child(
+                        v_flex()
+                            .mt_1()
+                            .text_size(tokens::BODY_TEXT)
+                            .line_height(relative(1.45))
+                            .text_color(rgb(palette.text_muted))
+                            .child("“Sonder play” resumes. Add a song to play it.")
+                            .child("“Sonder pause” pauses.")
+                            .child("“Sonder skip” skips."),
+                    )
+                    .child(
+                        div()
+                            .mt_4()
+                            .text_xs()
+                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                            .text_color(rgb(palette.text))
+                            .child("Speech model"),
+                    )
+                    .child(
+                        div()
+                            .mt_1()
+                            .text_size(tokens::CAPTION_TEXT)
+                            .text_color(rgb(palette.text_muted))
+                            .child("Runs on this computer, only while you hold the shortcut. Your voice is never sent or saved."),
                     )
                     .child(
                         v_flex().mt_4().gap_3().children(
-                            crate::voice::Model::ALL
+                            shown_models
                                 .into_iter()
                                 .map(|model| {
                                     self.voice_model_row(palette, model, config.model == model, cx)

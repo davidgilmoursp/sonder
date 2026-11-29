@@ -44,6 +44,19 @@ const MONTHS: &[Month] = &[
                 date: "Nov 28, 2026",
                 releases: &[
                     Release {
+                        version: "0.8.81",
+                        notes: &[
+                            Note(
+                                New,
+                                "Voice commands: say “Sonder play” to resume, “Sonder pause” to pause and “Sonder skip” to skip. “Sonder play” and a song still plays that song.",
+                            ),
+                            Note(
+                                Better,
+                                "Fewer speech models to choose from. Fast, Standard and Accurate now cover them all, with the two Parakeet models as Standard and Accurate. Whisper models you already downloaded keep working.",
+                            ),
+                        ],
+                    },
+                    Release {
                         version: "0.8.80",
                         notes: &[Note(
                             New,

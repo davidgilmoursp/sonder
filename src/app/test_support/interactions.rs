@@ -3052,6 +3052,11 @@ fn the_listening_animation_is_not_offered_while_it_is_switched_off() {
     let mut fixture = Fixture::new(true);
     open_voice_settings(&mut fixture);
     fixture.update(|window, _| assert!(window.try_find("settings-voice-animation").is_none()));
+    // The earlier whisper models are listed only to those who have them.
+    fixture.update(|window, _| {
+        assert!(window.try_find(("settings-voice-model", 2usize)).is_some());
+        assert!(window.try_find(("settings-voice-model", 3usize)).is_none());
+    });
     fixture.no_commands();
 }
 
@@ -3104,11 +3109,11 @@ fn the_voice_model_can_be_chosen_before_it_is_downloaded() {
     let mut fixture = Fixture::new(true);
     open_voice_settings(&mut fixture);
     scroll_voice_settings_down(&mut fixture);
-    assert_eq!(voice_config(&mut fixture).model, Model::Standard);
+    assert_eq!(voice_config(&mut fixture).model, Model::Fast);
     for (index, expected) in [
-        (2usize, Model::Accurate),
+        (2usize, Model::ParakeetUnified),
         (0, Model::Fast),
-        (1, Model::Standard),
+        (1, Model::Parakeet),
     ] {
         fixture.update(|window, cx| window.click(("settings-voice-model", index), cx));
         assert_eq!(voice_config(&mut fixture).model, expected);

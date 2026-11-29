@@ -1455,7 +1455,7 @@ mod tests {
         let config = crate::voice::Config {
             enabled: true,
             hotkey: crate::voice::Hotkey::from_keys(true, false, true, false, "f9").unwrap(),
-            model: crate::voice::Model::Accurate,
+            model: crate::voice::Model::ParakeetUnified,
             animation: true,
         };
         store.set_voice_config(&config).unwrap();
@@ -1478,7 +1478,7 @@ mod tests {
         store.set_preference("voice_model", "huge").unwrap();
         let repaired = store.voice_config().unwrap();
         assert_eq!(repaired.hotkey, crate::voice::Hotkey::default());
-        assert_eq!(repaired.model, crate::voice::Model::Standard);
+        assert_eq!(repaired.model, crate::voice::Config::default().model);
     }
 
     #[test]
