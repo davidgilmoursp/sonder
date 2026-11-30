@@ -2784,7 +2784,9 @@ impl Worker {
                     .as_deref()
                     .context("autoplay seed has no Spotify track URI")?;
                 let uris = player.radio_track_uris(seed_uri).await?;
-                spotify.resolve_playable_track_uris(&uris).await.map(Some)
+                resolve_radio_tracks(&player, &spotify, &uris)
+                    .await
+                    .map(Some)
             })
             .await
         }));
@@ -3077,6 +3079,31 @@ struct Autoplay {
     fruitless_seed: Option<String>,
 }
 
+/// Most radio songs looked up one by one when the playback session cannot
+/// answer: enough to start the queue without a burst of requests. The rest
+/// of a radio is fetched again when the queue runs low.
+const RADIO_FALLBACK_LOOKUPS: usize = 5;
+
+/// Details for a radio's songs in one metadata request over the playback
+/// session, as Spotify's own apps ask. The Web API has no batch lookup, so
+/// resolving 30 songs there is 30 requests, and a few voice plays or
+/// autoplay refills in a row could exhaust its rate limit.
+async fn resolve_radio_tracks(
+    player: &Playback,
+    spotify: &Spotify,
+    uris: &[String],
+) -> Result<Vec<Track>> {
+    if let Some(session) = player.session() {
+        match crate::made_for_you::session_tracks(session, uris).await {
+            Ok(tracks) if !tracks.is_empty() || uris.is_empty() => return Ok(tracks),
+            Ok(_) => log::info!("radio: the playback session knew none of the songs"),
+            Err(error) => log::info!("radio: session track details failed: {error:#}"),
+        }
+    }
+    let few = &uris[..uris.len().min(RADIO_FALLBACK_LOOKUPS)];
+    spotify.resolve_playable_track_uris(few).await
+}
+
 impl Radio {
     async fn start(
         &mut self,
@@ -3096,7 +3123,7 @@ impl Radio {
                     .as_deref()
                     .context("radio seed has no Spotify track URI")?;
                 let uris = player.radio_track_uris(seed_uri).await?;
-                let recommendations = spotify.resolve_playable_track_uris(&uris).await?;
+                let recommendations = resolve_radio_tracks(&player, &spotify, &uris).await?;
                 build_radio_context(seed, recommendations)
             })
             .await
