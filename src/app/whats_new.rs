@@ -42,31 +42,46 @@ const MONTHS: &[Month] = &[
         days: &[
             Day {
                 date: "Nov 29, 2026",
-                releases: &[Release {
-                    version: "0.8.84",
-                    notes: &[
-                        Note(
-                            Better,
-                            "Lighter while you game: Voice play no longer checks your modifier keys on every key press, and its speech helper now runs at a lower priority so it never takes CPU from a game.",
-                        ),
-                        Note(
-                            Better,
-                            "Sonder no longer wakes the interface for windows that are hidden or minimized.",
-                        ),
-                        Note(
-                            Better,
-                            "Voice play no longer freezes the window for a moment while it looks through a big library.",
-                        ),
-                        Note(
-                            Better,
-                            "Liked-song hearts and lyrics use less CPU, and Home no longer redraws every second while a song plays.",
-                        ),
-                        Note(
-                            Fixed,
-                            "Opening Home no longer cancels the Made for you shelves while they load.",
-                        ),
-                    ],
-                }],
+                releases: &[
+                    Release {
+                        version: "0.8.85",
+                        notes: &[
+                            Note(
+                                Fixed,
+                                "Fewer rate limits: autoplay and radio now look up their songs in one request instead of about thirty, which was a common reason Spotify slowed people down after a voice play.",
+                            ),
+                            Note(
+                                Better,
+                                "Albums and artist pages keep working when Spotify is rate limiting Sonder, by loading through your playback connection instead.",
+                            ),
+                        ],
+                    },
+                    Release {
+                        version: "0.8.84",
+                        notes: &[
+                            Note(
+                                Better,
+                                "Lighter while you game: Voice play no longer checks your modifier keys on every key press, and its speech helper now runs at a lower priority so it never takes CPU from a game.",
+                            ),
+                            Note(
+                                Better,
+                                "Sonder no longer wakes the interface for windows that are hidden or minimized.",
+                            ),
+                            Note(
+                                Better,
+                                "Voice play no longer freezes the window for a moment while it looks through a big library.",
+                            ),
+                            Note(
+                                Better,
+                                "Liked-song hearts and lyrics use less CPU, and Home no longer redraws every second while a song plays.",
+                            ),
+                            Note(
+                                Fixed,
+                                "Opening Home no longer cancels the Made for you shelves while they load.",
+                            ),
+                        ],
+                    },
+                ],
             },
             Day {
                 date: "Nov 28, 2026",
