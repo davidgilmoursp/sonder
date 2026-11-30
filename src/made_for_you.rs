@@ -510,27 +510,25 @@ pub(crate) async fn artist_top_track_uris(
         .collect())
 }
 
-/// Details for `uris` in one metadata request over the playback session, in
-/// the order asked. Songs Spotify has no record of are left out.
-pub(crate) async fn session_tracks(
+/// One metadata request over the playback session for every entity in `uris`
+/// of one `kind`: each answer's URI and raw message bytes, in no set order.
+/// Entities Spotify has no record of are left out.
+async fn extended_metadata(
     session: &Session,
     uris: &[String],
-) -> Result<Vec<crate::model::Track>> {
-    use librespot::{
-        metadata::Track as SessionTrack,
-        protocol::{
-            extended_metadata::{BatchedEntityRequest, EntityRequest, ExtensionQuery},
-            extension_kind::ExtensionKind,
-        },
+    kind: librespot::protocol::extension_kind::ExtensionKind,
+) -> Result<Vec<(String, Vec<u8>)>> {
+    use librespot::protocol::extended_metadata::{
+        BatchedEntityRequest, EntityRequest, ExtensionQuery,
     };
-    use protobuf::{EnumOrUnknown, Message as _};
+    use protobuf::EnumOrUnknown;
 
     let mut request = BatchedEntityRequest::new();
     for uri in uris {
         request.entity_request.push(EntityRequest {
             entity_uri: uri.clone(),
             query: vec![ExtensionQuery {
-                extension_kind: EnumOrUnknown::new(ExtensionKind::TRACK_V4),
+                extension_kind: EnumOrUnknown::new(kind),
                 ..Default::default()
             }],
             ..Default::default()
@@ -540,39 +538,208 @@ pub(crate) async fn session_tracks(
         .spclient()
         .get_extended_metadata(request)
         .await
-        .map_err(|error| anyhow!("the playback session could not read track details: {error}"))?;
-    let mut found = std::collections::HashMap::new();
+        .map_err(|error| anyhow!("the playback session could not read details: {error}"))?;
+    let mut found = Vec::new();
     for array in response.extended_metadata {
         if !matches!(array.header.provider_error_status, 0 | 200) {
             bail!(
-                "track metadata provider answered {}",
+                "metadata provider answered {}",
                 array.header.provider_error_status
             );
         }
-        if array.extension_kind.enum_value() != Ok(ExtensionKind::TRACK_V4) {
+        if array.extension_kind.enum_value() != Ok(kind) {
             continue;
         }
         for data in array.extension_data {
             if !matches!(data.header.status_code, 0 | 200) {
                 continue;
             }
-            let Some(bytes) = data.extension_data.as_ref().map(|any| &any.value) else {
-                continue;
-            };
-            let Ok(message) = librespot::protocol::metadata::Track::parse_from_bytes(bytes) else {
-                continue;
-            };
-            let Ok(track) = SessionTrack::try_from(&message) else {
-                continue;
-            };
-            found.insert(data.entity_uri, track);
+            if let Some(any) = data.extension_data.as_ref() {
+                found.push((data.entity_uri, any.value.clone()));
+            }
         }
+    }
+    Ok(found)
+}
+
+/// Details for `uris` in one metadata request over the playback session, in
+/// the order asked. Songs Spotify has no record of are left out.
+pub(crate) async fn session_tracks(
+    session: &Session,
+    uris: &[String],
+) -> Result<Vec<crate::model::Track>> {
+    use librespot::{metadata::Track as SessionTrack, protocol::extension_kind::ExtensionKind};
+    use protobuf::Message as _;
+
+    let mut found = std::collections::HashMap::new();
+    for (uri, bytes) in extended_metadata(session, uris, ExtensionKind::TRACK_V4).await? {
+        let Ok(message) = librespot::protocol::metadata::Track::parse_from_bytes(&bytes) else {
+            continue;
+        };
+        let Ok(track) = SessionTrack::try_from(&message) else {
+            continue;
+        };
+        found.insert(uri, track);
     }
     Ok(uris
         .iter()
         .filter_map(|uri| found.get(uri))
         .filter_map(model_track)
         .collect())
+}
+
+/// Details for albums in one metadata request over the playback session.
+async fn session_albums(session: &Session, uris: &[String]) -> Result<Vec<crate::model::Album>> {
+    use librespot::{metadata::Album as SessionAlbum, protocol::extension_kind::ExtensionKind};
+    use protobuf::Message as _;
+
+    let mut albums = Vec::new();
+    for (_, bytes) in extended_metadata(session, uris, ExtensionKind::ALBUM_V4).await? {
+        let Ok(message) = librespot::protocol::metadata::Album::parse_from_bytes(&bytes) else {
+            continue;
+        };
+        if let Ok(album) = SessionAlbum::try_from(&message)
+            && let Some(album) = model_album(&album)
+        {
+            albums.push(album);
+        }
+    }
+    Ok(albums)
+}
+
+/// An album and its songs through the playback session, for when the Web API
+/// is rate limited. The same shape as the Web API's answer.
+pub(crate) async fn session_album(
+    session: &Session,
+    source_id: &str,
+) -> Result<(crate::model::Album, Vec<crate::model::Track>)> {
+    use librespot::{
+        core::SpotifyUri,
+        metadata::{Album as SessionAlbum, Metadata as _},
+    };
+
+    wait_until_ready(session).await?;
+    let uri =
+        SpotifyUri::from_uri(&format!("spotify:album:{source_id}")).context("invalid album id")?;
+    let album = SessionAlbum::get(session, &uri)
+        .await
+        .map_err(|error| anyhow!("the playback session could not read this album: {error}"))?;
+    let uris: Vec<String> = album.tracks().filter_map(|uri| uri.to_uri().ok()).collect();
+    let tracks: Vec<_> = session_tracks(session, &uris)
+        .await?
+        .into_iter()
+        .filter(crate::model::Track::is_displayable)
+        .collect();
+    let mut model = model_album(&album).ok_or_else(|| anyhow!("album details were incomplete"))?;
+    model.track_count = u32::try_from(tracks.len()).ok();
+    Ok((model, tracks))
+}
+
+/// The newest releases fetched per kind when an artist page is read through
+/// the session; the session lists albums by id only.
+const SESSION_ARTIST_RELEASES: usize = 20;
+
+/// An artist page through the playback session, for when the Web API is
+/// rate limited: profile, popular songs and releases in three requests.
+pub(crate) async fn session_artist(
+    session: &Session,
+    source_id: &str,
+) -> Result<(
+    crate::model::Artist,
+    Vec<crate::model::Track>,
+    crate::model::ArtistAlbumPage,
+)> {
+    use librespot::{
+        core::SpotifyUri,
+        metadata::{Artist as SessionArtist, Metadata as _},
+    };
+
+    wait_until_ready(session).await?;
+    let uri = SpotifyUri::from_uri(&format!("spotify:artist:{source_id}"))
+        .context("invalid artist id")?;
+    let artist = SessionArtist::get(session, &uri)
+        .await
+        .map_err(|error| anyhow!("the playback session could not read this artist: {error}"))?;
+    let popular: Vec<String> = artist
+        .top_tracks
+        .for_country(&session.country())
+        .iter()
+        .filter_map(|uri| uri.to_uri().ok())
+        .filter(|uri| uri.starts_with("spotify:track:"))
+        .take(10)
+        .collect();
+    let releases: Vec<String> = artist
+        .albums_current()
+        .take(SESSION_ARTIST_RELEASES)
+        .chain(artist.singles_current().take(SESSION_ARTIST_RELEASES))
+        .chain(artist.compilations_current().take(SESSION_ARTIST_RELEASES))
+        .filter_map(|uri| uri.to_uri().ok())
+        .collect();
+    let (tracks, mut albums) = futures::future::try_join(
+        session_tracks(session, &popular),
+        session_albums(session, &releases),
+    )
+    .await?;
+    // Newest first, as the artist page lists them.
+    albums.sort_by(|a, b| b.release_date.cmp(&a.release_date));
+    let name = artist.name.clone();
+    let artwork_url = cover_url(&artist.portraits)
+        .or_else(|| cover_url(&artist.portrait_group))
+        .or_else(|| albums.iter().find_map(|album| album.artwork_url.clone()));
+    let total = u32::try_from(albums.len()).unwrap_or(u32::MAX);
+    Ok((
+        crate::model::Artist {
+            provider: crate::model::Provider::Spotify,
+            source_id: source_id.to_owned(),
+            spotify_uri: Some(format!("spotify:artist:{source_id}")),
+            name: name.into(),
+            artwork_url,
+            genres: Vec::new(),
+        },
+        tracks,
+        crate::model::ArtistAlbumPage {
+            albums,
+            next_offset: None,
+            total,
+        },
+    ))
+}
+
+/// A cover close to 300 pixels wide, as the Web API path picks.
+fn cover_url(covers: &librespot::metadata::image::Images) -> Option<String> {
+    covers
+        .iter()
+        .filter(|image| image.width >= 300)
+        .min_by_key(|image| image.width)
+        .or_else(|| covers.iter().max_by_key(|image| image.width))
+        .map(|image| format!("https://i.scdn.co/image/{}", image.id))
+}
+
+fn model_album(album: &librespot::metadata::Album) -> Option<crate::model::Album> {
+    let date = album.date.0;
+    Some(crate::model::Album {
+        provider: crate::model::Provider::Spotify,
+        source_id: album.id.to_id().ok()?,
+        spotify_uri: album.id.to_uri().ok(),
+        name: album.name.clone().into(),
+        artists: album
+            .artists
+            .iter()
+            .map(|artist| crate::model::ArtistRef {
+                name: artist.name.clone().into(),
+                source_id: artist.id.to_id().ok(),
+                spotify_uri: artist.id.to_uri().ok(),
+            })
+            .collect(),
+        release_date: Some(format!(
+            "{:04}-{:02}-{:02}",
+            date.year(),
+            u8::from(date.month()),
+            date.day()
+        )),
+        artwork_url: cover_url(&album.covers),
+        track_count: None,
+    })
 }
 
 fn model_track(track: &librespot::metadata::Track) -> Option<crate::model::Track> {
@@ -588,16 +755,7 @@ fn model_track(track: &librespot::metadata::Track) -> Option<crate::model::Track
             spotify_uri: artist.id.to_uri().ok(),
         })
         .collect();
-    // Close to 300 pixels wide, as the Web API path picks.
-    let cover = {
-        let covers = &track.album.covers;
-        covers
-            .iter()
-            .filter(|image| image.width >= 300)
-            .min_by_key(|image| image.width)
-            .or_else(|| covers.iter().max_by_key(|image| image.width))
-            .map(|image| format!("https://i.scdn.co/image/{}", image.id))
-    };
+    let cover = cover_url(&track.album.covers);
     let album_id = track.album.id.to_id().ok();
     let album = AlbumRef {
         name: track.album.name.clone().into(),
@@ -694,5 +852,51 @@ mod tests {
         assert!(parse_page(&json!({"data": {"homeSections": {"sections": []}}})).is_err());
         assert!(parse_page(&json!({"errors": [{"message": "no"}]})).is_err());
         assert!(parse_page(&json!({})).is_err());
+    }
+}
+
+#[cfg(test)]
+mod session_probe {
+    /// Reads an album and an artist through the playback session with the
+    /// credentials Sonder stored on this machine. Run by hand:
+    /// `cargo test made_for_you::session_probe -- --ignored --nocapture`
+    #[test]
+    #[ignore = "needs a signed-in Sonder on this machine and the network"]
+    fn album_and_artist() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let playback = crate::playback::BuiltIn::reconnect().await.unwrap();
+            let session = playback.session_for_probe();
+            // Abbey Road and The Beatles.
+            let (album, tracks) = super::session_album(session, "0ETFjACtuP2ADo6LFhL6HN")
+                .await
+                .unwrap();
+            println!(
+                "{} {:?} {:?} {} tracks",
+                album.name,
+                album.release_date,
+                album.artwork_url,
+                tracks.len()
+            );
+            for track in tracks.iter().take(3) {
+                println!(
+                    "  {} - {} {}ms",
+                    track.title, track.artist, track.duration_ms
+                );
+            }
+            let (artist, popular, page) = super::session_artist(session, "3WrFJ7ztbogyGnTHbHJFl2")
+                .await
+                .unwrap();
+            println!(
+                "{} {:?} popular {} albums {}",
+                artist.name,
+                artist.artwork_url,
+                popular.len(),
+                page.albums.len()
+            );
+            for album in page.albums.iter().take(5) {
+                println!("  {} {:?}", album.name, album.release_date);
+            }
+        });
     }
 }

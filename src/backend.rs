@@ -1534,7 +1534,9 @@ impl Worker {
                 Ok(())
             }
             BackendCommand::LoadAlbum { source_id, respond } => {
-                self.catalog.album(self.spotify.clone(), source_id, respond);
+                let session = self.playback_session();
+                self.catalog
+                    .album(self.spotify.clone(), session, source_id, respond);
                 Ok(())
             }
             BackendCommand::LoadLyrics { query, mut respond } => {
@@ -3079,6 +3081,14 @@ struct Autoplay {
     fruitless_seed: Option<String>,
 }
 
+/// Whether Spotify's Web API is refusing requests for now.
+fn rate_limited(error: &anyhow::Error) -> bool {
+    matches!(
+        crate::spotify::classify_error(error),
+        crate::spotify::ErrorKind::RateLimited { .. }
+    )
+}
+
 /// Most radio songs looked up one by one when the playback session cannot
 /// answer: enough to start the queue without a burst of requests. The rest
 /// of a radio is fetched again when the queue runs low.
@@ -3498,6 +3508,7 @@ impl CatalogFetches {
                 // The playback session knows the ranking Spotify's own apps
                 // show. If it is not connected yet or does not answer in
                 // time, the page uses the Web API instead.
+                let fallback = session.clone();
                 let ranked = match session {
                     Some(session) => match tokio::time::timeout(
                         Duration::from_secs(4),
@@ -3514,7 +3525,24 @@ impl CatalogFetches {
                     },
                     None => None,
                 };
-                spotify.artist(&source_id, ranked).await
+                match (spotify.artist(&source_id, ranked).await, fallback) {
+                    (Err(error), Some(session)) if rate_limited(&error) => {
+                        // The Web API is limited, but playback is not.
+                        match crate::made_for_you::session_artist(&session, &source_id).await {
+                            Ok(details) => {
+                                log::info!("artist: answered through the playback session");
+                                Ok(details)
+                            }
+                            Err(private) => {
+                                log::warn!(
+                                    "artist: the playback session could not answer: {private:#}"
+                                );
+                                Err(error)
+                            }
+                        }
+                    }
+                    (result, _) => result,
+                }
             },
         );
     }
@@ -3551,12 +3579,38 @@ impl CatalogFetches {
         );
     }
 
-    fn album(&mut self, spotify: Spotify, source_id: String, respond: Reply<AlbumDetails>) {
+    fn album(
+        &mut self,
+        spotify: Spotify,
+        session: Option<librespot::core::session::Session>,
+        source_id: String,
+        respond: Reply<AlbumDetails>,
+    ) {
         Self::start(
             &mut self.album,
             respond,
             "Spotify album request",
-            async move { spotify.album(&source_id).await },
+            async move {
+                let result = spotify.album(&source_id).await;
+                match (result, session) {
+                    (Err(error), Some(session)) if rate_limited(&error) => {
+                        // The Web API is limited, but playback is not.
+                        match crate::made_for_you::session_album(&session, &source_id).await {
+                            Ok(details) => {
+                                log::info!("album: answered through the playback session");
+                                Ok(details)
+                            }
+                            Err(private) => {
+                                log::warn!(
+                                    "album: the playback session could not answer: {private:#}"
+                                );
+                                Err(error)
+                            }
+                        }
+                    }
+                    (result, _) => result,
+                }
+            },
         );
     }
 
