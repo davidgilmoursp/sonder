@@ -8,7 +8,7 @@
 //! for a third of a second the lines ease up while the old line shrinks and the
 //! new one grows, then the view goes quiet again.
 
-use std::collections::VecDeque;
+use std::{collections::VecDeque, time::Instant};
 
 use super::*;
 use crate::{
@@ -33,6 +33,26 @@ const NOW_PLAYING_COVER: tokens::ArtworkSize = tokens::ArtworkSize {
 const NOW_PLAYING_MIN_WIDTH: f32 = 62.;
 /// Where the current line sits, as a share of the height.
 const CURRENT_AT: f32 = 0.34;
+/// The panel arriving: it fades in while sliding in from the right edge.
+const PANEL_ENTER: Duration = Duration::from_millis(220);
+const PANEL_SLIDE: f32 = 24.;
+/// The lines arriving once the panel is up: the one being sung first, the rest
+/// spreading out from it a beat apart, by fading only.
+const RIPPLE_LEAD: Duration = Duration::from_millis(60);
+const RIPPLE_STEP: Duration = Duration::from_millis(80);
+const RIPPLE_FADE: Duration = Duration::from_millis(420);
+/// Lines further than this from the current one arrive with the last ring.
+const RIPPLE_RINGS: usize = 6;
+
+/// A strong ease-out: quick to answer, slow to settle.
+fn ease_out(progress: f32) -> f32 {
+    1. - (1. - progress.clamp(0., 1.)).powi(4)
+}
+
+/// How far an animation that began `elapsed` ago, after `delay`, has got.
+fn progress(elapsed: Duration, delay: Duration, length: Duration) -> f32 {
+    ease_out(elapsed.saturating_sub(delay).as_secs_f32() / length.as_secs_f32())
+}
 
 enum State {
     Idle,
@@ -60,6 +80,12 @@ pub(super) struct LyricsPane {
     tick: Option<gpui_kit::Task<()>>,
     scroll: gpui_kit::ScrollHandle,
     motion: Motion,
+    /// When the panel was opened, while it is still arriving.
+    entered: Option<Instant>,
+    /// The lines arrive once the column has its first placement; `waiting`
+    /// holds that back, and `rippling` is when it began.
+    waiting: bool,
+    rippling: Option<Instant>,
     _player_events: Subscription,
 }
 
@@ -142,6 +168,9 @@ impl LyricsPane {
             tick: None,
             scroll: gpui_kit::ScrollHandle::new(),
             motion: Motion::default(),
+            entered: None,
+            waiting: false,
+            rippling: None,
         }
     }
 
@@ -164,7 +193,44 @@ impl LyricsPane {
     /// The pane was just opened: place the lines without a glide.
     pub(super) fn reopened(&mut self, cx: &mut Context<Self>) {
         self.reset_motion();
+        self.entered = Some(cx.background_executor().now());
+        self.waiting = true;
+        self.rippling = None;
         cx.notify();
+    }
+
+    /// How long the lines have been arriving, or `None` once they are all in
+    /// (or when motion is reduced). The ripple begins the first time the lines
+    /// are on screen after the pane opened, so it is not spent on a column
+    /// that is still being placed.
+    fn ripple_age(&mut self, shown: bool, window: &mut Window, cx: &App) -> Option<Duration> {
+        if cx.reduce_motion() {
+            self.waiting = false;
+            self.rippling = None;
+            return None;
+        }
+        if self.waiting && shown {
+            self.waiting = false;
+            self.rippling = Some(cx.background_executor().now());
+        }
+        let age = cx
+            .background_executor()
+            .now()
+            .saturating_duration_since(self.rippling?);
+        if age >= RIPPLE_LEAD + RIPPLE_STEP * RIPPLE_RINGS as u32 + RIPPLE_FADE {
+            self.rippling = None;
+            return None;
+        }
+        window.request_animation_frame();
+        Some(age)
+    }
+
+    /// How far a line has faded in, given how far it is from the focus.
+    fn arrival(age: Option<Duration>, distance: usize) -> f32 {
+        age.map_or(1., |age| {
+            let delay = RIPPLE_LEAD + RIPPLE_STEP * distance.min(RIPPLE_RINGS) as u32;
+            progress(age, delay, RIPPLE_FADE)
+        })
     }
 
     pub(super) fn set_view(&mut self, view: LyricsView, cx: &mut Context<Self>) {
@@ -350,6 +416,7 @@ impl LyricsPane {
                 palette,
                 synced: false,
             };
+            let age = self.ripple_age(true, window, cx);
             return div()
                 .id("lyrics-scroll")
                 .size_full()
@@ -360,7 +427,10 @@ impl LyricsPane {
                         .iter()
                         .take(MAX_LINES)
                         .enumerate()
-                        .map(|(index, line)| self.line(index, line, scale.near, 0.85, look, cx)),
+                        .map(|(index, line)| {
+                            let strength = 0.85 * Self::arrival(age, index);
+                            self.line(index, line, scale.near, strength, look, cx)
+                        }),
                 )
                 .into_any_element();
         }
@@ -445,6 +515,8 @@ impl LyricsPane {
             }
         }
         let shown = self.motion.target.is_some() && self.motion.settling == 0;
+        let age = self.ripple_age(shown, window, cx);
+        let focused = focus.round().max(0.) as usize;
 
         // Bigger and stronger the nearer a line is to the focus, fading in
         // between so the look follows the focus as it moves.
@@ -471,6 +543,7 @@ impl LyricsPane {
         children.push(div().h(relative(CURRENT_AT)).flex_none().into_any_element());
         for index in 0..count {
             let (size, strength) = look_at(index as f32 - focus);
+            let strength = strength * Self::arrival(age, index.abs_diff(focused));
             children.push(self.line(index, &lyrics.lines[index], Rems(size), strength, look, cx));
         }
         // Room below, so the last lines can still rise to the centre.
@@ -575,6 +648,20 @@ impl Render for LyricsPane {
 
         let page = self.view == LyricsView::Page;
         let scale = if page { Scale::PAGE } else { Scale::PANEL };
+        // The panel arriving: fade in while sliding in from the right edge.
+        let since_open = self
+            .entered
+            .map(|at| cx.background_executor().now().saturating_duration_since(at));
+        let arrival = match since_open {
+            Some(elapsed) if !cx.reduce_motion() && elapsed < PANEL_ENTER => {
+                window.request_animation_frame();
+                progress(elapsed, Duration::ZERO, PANEL_ENTER)
+            }
+            _ => {
+                self.entered = None;
+                1.
+            }
+        };
         let body = match &lyrics {
             Some(lyrics) => self.body(lyrics, current, scale, palette, window, cx),
             None => Self::note(palette, status(&self.state)).into_any_element(),
@@ -613,6 +700,7 @@ impl Render for LyricsPane {
                 .right_0()
                 .bottom_0()
                 .bg(rgb(palette.lyrics_backdrop))
+                .opacity(arrival)
                 .flex()
                 .flex_col()
         };
@@ -693,6 +781,7 @@ impl Render for LyricsPane {
                 .into_any_element()
         } else {
             container("lyrics-panel")
+                .right(px(-PANEL_SLIDE * (1. - arrival)))
                 .w(tokens::QUEUE_DRAWER_WIDTH)
                 .p_6()
                 .border_l_1()
@@ -710,5 +799,44 @@ impl Render for LyricsPane {
                 .child(div().flex_1().min_h_0().mt_4().child(body))
                 .into_any_element()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_line_being_sung_arrives_first_and_the_rest_follow_outward() {
+        let age = Some(Duration::from_millis(200));
+        let rings: Vec<f32> = (0..=RIPPLE_RINGS + 3)
+            .map(|distance| LyricsPane::arrival(age, distance))
+            .collect();
+        assert!(
+            rings[0] > 0.5,
+            "the current line is well on its way: {rings:?}"
+        );
+        assert!(
+            rings.windows(2).all(|pair| pair[1] <= pair[0]),
+            "each ring is later than the one inside it: {rings:?}"
+        );
+        // Everything beyond the last ring arrives together.
+        assert_eq!(rings[RIPPLE_RINGS], rings[RIPPLE_RINGS + 3]);
+    }
+
+    #[test]
+    fn every_line_is_fully_in_once_the_ripple_is_over() {
+        let over = RIPPLE_LEAD + RIPPLE_STEP * RIPPLE_RINGS as u32 + RIPPLE_FADE;
+        for distance in 0..20 {
+            assert_eq!(LyricsPane::arrival(Some(over), distance), 1.);
+        }
+        assert_eq!(LyricsPane::arrival(None, 3), 1.);
+    }
+
+    #[test]
+    fn a_line_waits_for_its_turn_before_it_starts_to_show() {
+        let before = RIPPLE_LEAD + RIPPLE_STEP * 2 - Duration::from_millis(1);
+        assert_eq!(LyricsPane::arrival(Some(before), 2), 0.);
+        assert!(LyricsPane::arrival(Some(before), 0) > 0.);
     }
 }
