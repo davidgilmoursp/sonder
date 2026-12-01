@@ -556,7 +556,13 @@ impl Render for PlaylistsPage {
 
         components::page("playlists-page")
             .pt_3()
-            .child(components::page_heading(palette, "Playlists", detail))
+            .child(
+                components::page_heading(palette, "Playlists", detail).child(
+                    components::pill(palette, "playlists-create", "Create playlist", true)
+                        .test_support()
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(PageEvent::CreatePlaylist))),
+                ),
+            )
             .child(content)
     }
 }

@@ -8,6 +8,9 @@ pub(super) const COLUMN_GUTTER: Rems = Rems(1.);
 /// The fixed columns; Title and Album flex to share whatever remains.
 pub(super) const INDEX_COLUMN_WIDTH: Rems = Rems(2.75);
 pub(super) const TIME_COLUMN_WIDTH: Rems = Rems(3.75);
+/// The heart that appears to the left of the time. Always reserved, so hovering
+/// a row never moves its columns.
+pub(super) const LIKE_COLUMN_WIDTH: Rems = Rems(2.25);
 /// How far the actions menu drops below its trigger, and the room it keeps
 /// from the window edges.
 const ACTIONS_MENU_OFFSET: Rems = Rems(0.25);
@@ -38,6 +41,7 @@ pub(super) fn track_list_header(palette: CadencePalette, compact: bool) -> impl 
         .when(!compact, |header| {
             header.child(div().flex_1().min_w_0().child("Album"))
         })
+        .child(div().w(LIKE_COLUMN_WIDTH).flex_none())
         .child(
             div()
                 .w(TIME_COLUMN_WIDTH)
@@ -164,6 +168,7 @@ pub(super) fn track_skeleton_row(
                         )),
                 )
             })
+            .child(div().w(LIKE_COLUMN_WIDTH).flex_none())
             .child(
                 div()
                     .w(TIME_COLUMN_WIDTH)
@@ -227,6 +232,9 @@ pub(super) struct TrackRow {
     on_context_menu: Option<ContextCallback>,
     hover_transition: Option<components::HoverTransition>,
     on_hover: Option<HoverCallback>,
+    /// Whether the song is liked and a like is in flight, with what a click
+    /// does. `None` for songs that cannot be liked.
+    like: Option<(bool, bool, RowCallback)>,
     menu_position: Option<gpui_kit::Point<Pixels>>,
 }
 
@@ -254,6 +262,7 @@ impl TrackRow {
             on_context_menu: None,
             hover_transition: None,
             on_hover: None,
+            like: None,
             menu_position: None,
         }
     }
@@ -297,6 +306,16 @@ impl TrackRow {
     ) -> Self {
         self.playing = playing;
         self.on_toggle_playback = Some(Rc::new(handler));
+        self
+    }
+
+    pub(super) fn like(
+        mut self,
+        liked: bool,
+        busy: bool,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.like = Some((liked, busy, Rc::new(handler)));
         self
     }
 
@@ -608,6 +627,50 @@ impl RenderOnce for TrackRow {
                         .child(album_label),
                 )
             })
+            .child(
+                div()
+                    .w(LIKE_COLUMN_WIDTH)
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when_some(self.like, |column, (liked, busy, handler)| {
+                        column.child(
+                            components::button(palette, ("track-like", index))
+                                .test_support()
+                                .aria_label(if liked {
+                                    "Remove from Liked Songs"
+                                } else {
+                                    "Add to Liked Songs"
+                                })
+                                .size_8()
+                                .flex_none()
+                                .rounded_md()
+                                // Pointer-only, like the play glyph: the row's
+                                // context menu is the keyboard way to like.
+                                .tab_stop(false)
+                                .opacity(0.)
+                                .group_hover("track-row", |style| {
+                                    style.opacity(if busy { 0.6 } else { 1. })
+                                })
+                                .child(components::icon(
+                                    if liked {
+                                        CadenceIcon::HeartFilled
+                                    } else {
+                                        CadenceIcon::Heart
+                                    },
+                                    tokens::LIKE_ICON,
+                                    palette.text_primary,
+                                ))
+                                .on_click(move |event, window, cx| {
+                                    cx.stop_propagation();
+                                    if event.is_keyboard() || event.click_count() == 1 {
+                                        handler(event, window, cx);
+                                    }
+                                }),
+                        )
+                    }),
+            )
             .child(
                 div()
                     .id(("track-duration", index))

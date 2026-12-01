@@ -17,6 +17,7 @@ enum Scene {
     PinnedPlaylist,
     TrackMenu,
     Credits,
+    CreatePlaylist,
     AlbumTint,
     AlbumLoading,
     AlbumReview,
@@ -100,6 +101,7 @@ fn scenes() -> Vec<(&'static str, Scene)> {
         ("playlist-pinned", Scene::PinnedPlaylist),
         ("track-menu", Scene::TrackMenu),
         ("credits", Scene::Credits),
+        ("create-playlist", Scene::CreatePlaylist),
         ("album-tint", Scene::AlbumTint),
         ("album-loading", Scene::AlbumLoading),
         ("album-review", Scene::AlbumReview),
@@ -922,6 +924,13 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
                 }
             }
             assert!(answered, "opening the credits asks for them");
+            settle(&mut cx, handle.into());
+        }
+        Scene::CreatePlaylist => {
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.click("sidebar-create-playlist", cx)
+            })
+            .unwrap();
             settle(&mut cx, handle.into());
         }
         Scene::TrackMenu => {

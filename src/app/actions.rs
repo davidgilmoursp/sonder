@@ -48,6 +48,9 @@ impl Workspace {
         if self.intro.is_some() {
             return;
         }
+        if self.close_create_playlist(cx) {
+            return;
+        }
         if self.close_credits(cx) {
             return;
         }
@@ -388,6 +391,54 @@ impl Workspace {
         was_open
     }
 
+    /// Opens the dialog that names and makes a new playlist.
+    pub(super) fn open_create_playlist(&mut self, cx: &mut Context<Self>) {
+        if self.create_playlist.is_some() {
+            return;
+        }
+        self.close_track_menus(cx);
+        let existing = self.library.read(cx).playlists().len();
+        let dialog = cx.new(|_| create_playlist_dialog::CreatePlaylistDialog::new(existing));
+        let subscription = cx.subscribe(
+            &dialog,
+            |this, _, event: &create_playlist_dialog::CreatePlaylistEvent, cx| match event {
+                create_playlist_dialog::CreatePlaylistEvent::Cancel => {
+                    this.close_create_playlist(cx);
+                }
+                create_playlist_dialog::CreatePlaylistEvent::Created(playlist) => {
+                    this.create_playlist = None;
+                    this.library.update(cx, |library, cx| {
+                        library.playlist_created(playlist.clone(), cx)
+                    });
+                    // Straight to the new playlist, ready to fill.
+                    let origin = this.router.route();
+                    this.load_playlist(playlist.clone(), cx);
+                    this.open_playlist(origin, cx);
+                    cx.notify();
+                }
+            },
+        );
+        self.create_playlist_opened += 1;
+        self.create_playlist = Some(workspace::CreatePlaylistOpen {
+            dialog,
+            _subscription: subscription,
+        });
+        cx.notify();
+    }
+
+    /// Closes the dialog unless Spotify is still making the playlist, so the
+    /// answer is never thrown away.
+    pub(super) fn close_create_playlist(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(open) = self.create_playlist.as_ref() else {
+            return false;
+        };
+        if !open.dialog.read(cx).busy() {
+            self.create_playlist = None;
+            cx.notify();
+        }
+        true
+    }
+
     pub(super) fn close_account_menu(&mut self, cx: &mut Context<Self>) {
         self.toolbar
             .update(cx, |toolbar, cx| toolbar.close_menu(cx));
@@ -500,6 +551,7 @@ impl Workspace {
             page::PageEvent::OpenAlbum(album) => self.open_album(album.clone(), origin, cx),
             page::PageEvent::StartRadio(track) => self.start_track_radio(track.clone(), cx),
             page::PageEvent::ShowCredits(track) => self.show_credits(track.clone(), cx),
+            page::PageEvent::CreatePlaylist => self.open_create_playlist(cx),
             page::PageEvent::OpenLocalFilesSettings => {
                 self.settings
                     .update(cx, |settings, cx| settings.show_local_files(cx));

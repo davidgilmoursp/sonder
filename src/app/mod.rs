@@ -208,13 +208,13 @@ const VOLUME_SLIDER_WIDTH: Rems = Rems(7.5);
 const VOLUME_SLIDER_RIGHT_INSET: Rems = Rems(9.);
 const PLAYER_LEFT_WIDTH: Rems = Rems(20.);
 const PLAYER_CENTER_WIDTH: Rems = Rems(27.5);
-const PLAYER_RIGHT_WIDTH: Rems = Rems(17.5);
+const PLAYER_RIGHT_WIDTH: Rems = Rems(19.5);
 const PROGRESS_SLIDER_WIDTH: Rems = Rems(21.25);
 const PROGRESS_TIME_WIDTH: Rems = Rems(2.25);
 const PROGRESS_GAP: Rems = Rems(0.5);
 /// The width the compact player keeps for everything but the progress slider,
 /// and the narrowest that slider gets.
-const COMPACT_PLAYER_RESERVED_WIDTH: Rems = Rems(31.25);
+const COMPACT_PLAYER_RESERVED_WIDTH: Rems = Rems(33.75);
 const COMPACT_PROGRESS_SLIDER_MIN_WIDTH: Rems = Rems(10.);
 const COMPACT_BREAKPOINT: Rems = Rems(60.);
 const COMPACT_PLAYER_BREAKPOINT: Rems = Rems(71.);
@@ -245,7 +245,7 @@ const SIDEBAR_FILL_COLLAPSED: Rems = Rems(2.625);
 const SIDEBAR_FILL_INSET: Rems = Rems(0.125);
 const CATALOG_STALE_TIME: Duration = Duration::from_secs(5 * 60);
 const COMPACT_PLAYER_LEFT_WIDTH: Rems = Rems(13.75);
-const COMPACT_PLAYER_RIGHT_WIDTH: Rems = Rems(6.);
+const COMPACT_PLAYER_RIGHT_WIDTH: Rems = Rems(8.5);
 
 /// Leading padding that puts a row's leading content on the collapsed rail
 /// axis at progress 0 and back on its expanded padding at progress 1.
@@ -372,6 +372,7 @@ mod cached_search;
 pub(crate) mod catalog;
 mod chrome;
 mod components;
+mod create_playlist_dialog;
 mod credits_dialog;
 mod events;
 mod fonts;

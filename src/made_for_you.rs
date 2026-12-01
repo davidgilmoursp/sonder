@@ -705,6 +705,76 @@ pub(crate) async fn session_artist(
     ))
 }
 
+/// Releases fetched per kind (albums, singles) for each artist when scanning
+/// for new music; the session lists a catalogue newest first.
+const SESSION_NEW_PER_KIND: usize = 4;
+/// Albums asked for in one metadata request.
+const SESSION_ALBUM_BATCH: usize = 60;
+
+/// Recent releases from `artist_ids` through the playback session, newest
+/// first, for the Home feed: one request for all the artists and a few for
+/// their albums, where the Web API needs one request per artist. `cutoff` is
+/// the oldest release date (`YYYY-MM-DD`) worth showing.
+pub(crate) async fn session_new_releases(
+    session: &Session,
+    artist_ids: &[String],
+    cutoff: &str,
+) -> Result<Vec<crate::model::Album>> {
+    use librespot::{metadata::Artist as SessionArtist, protocol::extension_kind::ExtensionKind};
+    use protobuf::Message as _;
+
+    wait_until_ready(session).await?;
+    let artist_uris: Vec<String> = artist_ids
+        .iter()
+        .map(|id| format!("spotify:artist:{id}"))
+        .collect();
+    let answers = extended_metadata(session, &artist_uris, ExtensionKind::ARTIST_V4).await?;
+    if answers.is_empty() {
+        bail!("the playback session knew none of these artists");
+    }
+    let mut album_uris: Vec<String> = Vec::new();
+    for (_, bytes) in answers {
+        let Ok(message) = librespot::protocol::metadata::Artist::parse_from_bytes(&bytes) else {
+            continue;
+        };
+        let Ok(artist) = SessionArtist::try_from(&message) else {
+            continue;
+        };
+        album_uris.extend(
+            artist
+                .albums_current()
+                .take(SESSION_NEW_PER_KIND)
+                .chain(artist.singles_current().take(SESSION_NEW_PER_KIND))
+                .filter_map(|uri| uri.to_uri().ok()),
+        );
+    }
+    album_uris.sort();
+    album_uris.dedup();
+    let batches = futures::future::try_join_all(
+        album_uris
+            .chunks(SESSION_ALBUM_BATCH)
+            .map(|chunk| session_albums(session, chunk)),
+    )
+    .await?;
+    let mut albums: Vec<crate::model::Album> = batches
+        .into_iter()
+        .flatten()
+        .filter(|album| {
+            album
+                .release_date
+                .as_deref()
+                .is_some_and(|date| date >= cutoff)
+        })
+        .collect();
+    albums.sort_by(|a, b| {
+        b.release_date
+            .cmp(&a.release_date)
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    albums.truncate(crate::model::NEW_RELEASE_LIMIT);
+    Ok(albums)
+}
+
 /// A cover close to 300 pixels wide, as the Web API path picks.
 fn cover_url(covers: &librespot::metadata::image::Images) -> Option<String> {
     covers
@@ -896,6 +966,41 @@ mod session_probe {
             );
             for album in page.albums.iter().take(5) {
                 println!("  {} {:?}", album.name, album.release_date);
+            }
+        });
+    }
+
+    /// New releases for a handful of artists in a few requests, newest first.
+    #[test]
+    #[ignore = "needs a signed-in Sonder on this machine and the network"]
+    fn new_releases() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let playback = crate::playback::BuiltIn::reconnect().await.unwrap();
+            let session = playback.session_for_probe();
+            // The Beatles, Taylor Swift, Kendrick Lamar, Drake.
+            let ids = [
+                "3WrFJ7ztbogyGnTHbHJFl2",
+                "06HL4z0CvFAxyc27GXpf02",
+                "2YZyLoL8N0Wb9xBt1NhZWg",
+                "3TVXtAsR1Inumwj472S9r4",
+            ]
+            .map(str::to_owned);
+            let started = std::time::Instant::now();
+            let albums = super::session_new_releases(session, &ids, "2025-01-01")
+                .await
+                .unwrap();
+            println!("{} albums in {:?}", albums.len(), started.elapsed());
+            for album in albums.iter().take(8) {
+                println!(
+                    "  {} - {} {:?}",
+                    album.name,
+                    album
+                        .artists
+                        .first()
+                        .map_or("", |artist| artist.name.as_str()),
+                    album.release_date
+                );
             }
         });
     }

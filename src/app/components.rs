@@ -57,6 +57,41 @@ pub(super) fn dialog_layer(
     deferred(anchored().position(point(px(0.), px(0.))).child(content)).into_any_element()
 }
 
+/// How far down an album or playlist page its cover colour reaches.
+const COVER_WASH_HEIGHT: Rems = Rems(36.);
+
+/// The colour of a cover spread behind the top of its page, fading out down the
+/// song list. `colour` is `0xRRGGBB`. It is a single gradient, so there are no
+/// bands to join, and it fades in when the colour first arrives, unless motion
+/// is reduced. The page must be `relative`, and this its first child.
+pub(super) fn cover_wash(palette: CadencePalette, colour: u32, cx: &App) -> AnyElement {
+    let surface = palette.surface;
+    let brightness = ((surface >> 16) & 0xff) + ((surface >> 8) & 0xff) + (surface & 0xff);
+    // A tint reads stronger on a dark page than on a light one.
+    let strength = if brightness < 384 { 0.55 } else { 0.3 };
+    let wash = div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .h(COVER_WASH_HEIGHT)
+        .bg(gpui_kit::linear_gradient(
+            180.,
+            gpui_kit::linear_color_stop(rgb(colour).opacity(strength), 0.),
+            gpui_kit::linear_color_stop(rgb(colour).opacity(0.), 1.),
+        ));
+    if cx.reduce_motion() {
+        wash.into_any_element()
+    } else {
+        wash.with_animation(
+            ("cover-wash", colour),
+            Animation::new(Duration::from_millis(300)).with_easing(ease_out_quint()),
+            |wash, progress| wash.opacity(progress),
+        )
+        .into_any_element()
+    }
+}
+
 /// The keyboard focus ring's stroke, the same physical width as `border_2`.
 const FOCUS_RING_WIDTH: Pixels = px(2.);
 

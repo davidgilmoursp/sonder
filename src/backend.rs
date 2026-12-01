@@ -481,6 +481,11 @@ pub enum BackendCommand {
         playlist: Playlist,
         pinned: bool,
     },
+    /// Makes an empty private playlist and answers with it.
+    CreatePlaylist {
+        name: String,
+        respond: Reply<Playlist>,
+    },
     Resume,
     Pause,
     /// Connects playback again with the saved sign-in.
@@ -1464,8 +1469,12 @@ impl Worker {
                 Ok(())
             }
             BackendCommand::LoadNewReleases { respond } => {
-                self.catalog
-                    .new_releases(self.spotify.clone(), self.store.clone(), respond);
+                self.catalog.new_releases(
+                    self.spotify.clone(),
+                    self.playback_session(),
+                    self.store.clone(),
+                    respond,
+                );
                 Ok(())
             }
             BackendCommand::LoadUpcoming { respond } => {
@@ -1699,6 +1708,21 @@ impl Worker {
             }
             BackendCommand::SetPlaylistPinned { playlist, pinned } => {
                 self.set_playlist_pinned(playlist, pinned).await
+            }
+            BackendCommand::CreatePlaylist { name, respond } => {
+                let spotify = self.spotify.clone();
+                // A write: it finishes even if the dialog is closed meanwhile,
+                // rather than being cancelled half way and maybe made twice.
+                tokio::spawn(async move {
+                    let result = run_with_timeout(
+                        CATALOG_TIMEOUT_SECONDS,
+                        "Spotify playlist creation",
+                        spotify.create_playlist(&name),
+                    )
+                    .await;
+                    let _ = respond.send(result);
+                });
+                Ok(())
             }
             BackendCommand::Resume => self.resume().await,
             BackendCommand::Pause => self.pause().await,
@@ -3301,7 +3325,13 @@ impl CatalogFetches {
         );
     }
 
-    fn new_releases(&mut self, spotify: Spotify, store: BlockingStore, respond: Reply<Vec<Album>>) {
+    fn new_releases(
+        &mut self,
+        spotify: Spotify,
+        session: Option<librespot::core::session::Session>,
+        store: BlockingStore,
+        respond: Reply<Vec<Album>>,
+    ) {
         Self::start(
             &mut self.new_releases,
             respond,
@@ -3318,7 +3348,7 @@ impl CatalogFetches {
                 {
                     return Ok(albums.clone());
                 }
-                match spotify.new_from_top_artists().await {
+                match spotify.new_from_top_artists(session).await {
                     Ok(albums) => {
                         if let Err(error) = store.set_new_releases_cache(albums.clone()).await {
                             log::warn!("could not save new releases: {error:#}");

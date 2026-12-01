@@ -42,6 +42,10 @@ pub(super) struct Workspace {
     pub(super) credits_opened: u32,
     /// Setting up Spotify's own player, while that dialog is open.
     pub(super) soloist_setup: Option<SoloistSetupOpen>,
+    /// The new-playlist dialog, while it is open, and a count of openings so
+    /// each plays its own entrance.
+    pub(super) create_playlist: Option<CreatePlaylistOpen>,
+    pub(super) create_playlist_opened: u32,
     wheel_scroll: Rc<std::cell::RefCell<smooth_scroll::WheelScroll>>,
     wheel_route: Option<Route>,
     _subscriptions: Vec<Subscription>,
@@ -50,6 +54,12 @@ pub(super) struct Workspace {
 /// The open Soloist setup and the subscription that follows it.
 pub(super) struct SoloistSetupOpen {
     pub(super) dialog: Entity<soloist_setup::SoloistSetup>,
+    pub(super) _subscription: Subscription,
+}
+
+/// The open new-playlist dialog and the subscription that follows it.
+pub(super) struct CreatePlaylistOpen {
+    pub(super) dialog: Entity<create_playlist_dialog::CreatePlaylistDialog>,
     pub(super) _subscription: Subscription,
 }
 
@@ -273,6 +283,7 @@ impl Workspace {
                         this.load_playlist(playlist.clone(), cx);
                         this.open_playlist(*origin, cx);
                     }
+                    sidebar::SidebarEvent::CreatePlaylist => this.open_create_playlist(cx),
                     sidebar::SidebarEvent::Failed(error) => {
                         this.last_error = Some(error.clone());
                         cx.notify();
@@ -325,6 +336,7 @@ impl Workspace {
             |this, bar, _: &player_bar::ToggleQueue, cx| {
                 if bar.read(cx).queue_open() {
                     this.close_account_menu(cx);
+                    this.queue_drawer.update(cx, |drawer, cx| drawer.opened(cx));
                     if services::AppServices::preferences(cx).lyrics_view == LyricsView::Panel {
                         this.close_lyrics(cx);
                     }
@@ -380,6 +392,8 @@ impl Workspace {
             credits: None,
             credits_opened: 0,
             soloist_setup: None,
+            create_playlist: None,
+            create_playlist_opened: 0,
             last_error: None,
             action_notice: None,
             radio_request_id: 0,
@@ -552,6 +566,22 @@ impl Workspace {
         )
     }
 
+    /// The new-playlist dialog, in the same dimmed layer the credits use.
+    fn create_playlist_layer(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let open = self.create_playlist.as_ref()?;
+        Some(components::dialog_layer(
+            "create-playlist-scrim",
+            ("create-playlist-enter", "create-playlist-dim"),
+            self.create_playlist_opened,
+            window,
+            cx,
+            open.dialog.clone(),
+            cx.listener(|this, _, _, cx| {
+                this.close_create_playlist(cx);
+            }),
+        ))
+    }
+
     /// The credits dialog: the window dims and the card sits in its middle.
     fn credits_layer(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let open = self.credits.as_ref()?;
@@ -638,7 +668,9 @@ impl Render for Workspace {
             self.settings
                 .update(cx, |settings, cx| settings.end_compare(cx));
         }
-        let overlay_toolbar = route == Route::Artist;
+        // Artist, album and playlist pages colour the top of the page, so their
+        // toolbar floats over it instead of sitting in a band of its own.
+        let overlay_toolbar = matches!(route, Route::Artist | Route::Album | Route::Playlist);
         // Lyrics show when opened, in the chosen place.
         let lyrics_preferences = services::AppServices::preferences(cx);
         let bar = self.player_bar.read(cx);
@@ -746,6 +778,9 @@ impl Render for Workspace {
             .when_some(scrim, |root, scrim| root.child(deferred(scrim)))
             .when_some(action_notice, |root, notice| root.child(notice))
             .when_some(self.credits_layer(window, cx), |root, layer| {
+                root.child(layer)
+            })
+            .when_some(self.create_playlist_layer(window, cx), |root, layer| {
                 root.child(layer)
             })
             .when_some(playback_help, |root, dialog| root.child(deferred(dialog)))

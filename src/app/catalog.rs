@@ -269,7 +269,7 @@ impl EventEmitter<PageEvent> for PlaylistPage {}
 
 impl PlaylistPage {
     pub(super) fn new(backend: BackendHandle, cx: &mut Context<Self>) -> Self {
-        let track_list = cx.new(|cx| TrackList::new(cx));
+        let track_list = cx.new(TrackList::new);
         Self {
             previous: None,
             loaded_at: None,
@@ -1415,7 +1415,7 @@ impl EventEmitter<PageEvent> for AlbumPage {}
 
 impl AlbumPage {
     pub(super) fn new(backend: BackendHandle, cx: &mut Context<Self>) -> Self {
-        let track_list = cx.new(|cx| TrackList::new(cx));
+        let track_list = cx.new(TrackList::new);
         Self {
             previous: None,
             backend,
@@ -2115,7 +2115,7 @@ impl Render for SearchPage {
 }
 
 impl Render for PlaylistPage {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tracks = self.tracks.clone();
         let loaded = self.loaded;
         let empty = tracks.borrow().is_empty();
@@ -2211,17 +2211,20 @@ impl Render for PlaylistPage {
         );
         let playback_tracks = tracks;
 
+        let wash = cover_tint(&self.image_cache, artwork_url.as_deref(), window, cx)
+            .map(|colour| components::cover_wash(palette, colour, cx));
         components::page("playlist-page")
+            .relative()
             .bg(rgb(palette.surface))
             .text_color(rgb(palette.text))
-            .pt(DETAIL_HEADER_PADDING)
+            .pt(DETAIL_HEADER_PADDING + tokens::TOOLBAR_HEIGHT)
+            .children(wash)
             .child(
                 page_header()
-                    .child(components::artwork(
+                    .child(detail_cover(
                         palette,
                         &self.image_cache,
                         artwork_url.as_deref(),
-                        tokens::COLLECTION_ARTWORK,
                         CadenceIcon::Playlist,
                     ))
                     .child(
@@ -2564,7 +2567,7 @@ impl Render for ArtistPage {
 }
 
 impl Render for AlbumPage {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let name = self
             .album
             .as_ref()
@@ -2589,11 +2592,9 @@ impl Render for AlbumPage {
             .text_size(tokens::BODY_TEXT)
             .text_color(rgb(palette.text_muted));
         if let Some(album) = &self.album {
+            let last = album.artists.len().saturating_sub(1);
             for (index, artist) in album.artists.iter().enumerate() {
-                if index > 0 {
-                    detail = detail.child(",");
-                }
-                detail = detail.child(if artist.source_id.is_some() {
+                let credit = if artist.source_id.is_some() {
                     components::button(palette, ("album-artist", index))
                         .test_support()
                         .min_w_0()
@@ -2611,6 +2612,18 @@ impl Render for AlbumPage {
                         .into_any_element()
                 } else {
                     div().child(artist.name.clone()).into_any_element()
+                };
+                // The comma belongs to the name before it, so the row's gap
+                // never opens a space in front of it.
+                detail = detail.child(if index < last {
+                    div()
+                        .flex()
+                        .items_center()
+                        .child(credit)
+                        .child(",")
+                        .into_any_element()
+                } else {
+                    credit
                 });
             }
             if let Some(year) = album.release_date.as_deref().and_then(|date| date.get(..4)) {
@@ -2685,45 +2698,32 @@ impl Render for AlbumPage {
         let can_queue = !tracks.is_empty() && self.player.read(cx).now_playing().is_some();
         let playback_tracks = tracks;
 
+        let wash = cover_tint(&self.image_cache, artwork_url.as_deref(), window, cx)
+            .map(|colour| components::cover_wash(palette, colour, cx));
         components::page("album-page")
+            .relative()
             .bg(rgb(palette.surface))
             .text_color(rgb(palette.text))
-            .pt(DETAIL_HEADER_PADDING)
+            .pt(DETAIL_HEADER_PADDING + tokens::TOOLBAR_HEIGHT)
+            .children(wash)
             .child(
                 page_header()
-                    .child(
-                        div()
-                            .flex_none()
-                            .rounded(tokens::ALBUM_ARTWORK.radius)
-                            .shadow(vec![
-                                gpui_kit::BoxShadow::new(
-                                    px(0.),
-                                    px(10.),
-                                    gpui_kit::rgba(0x00000055).into(),
-                                )
-                                .blur_radius(px(24.)),
-                                gpui_kit::BoxShadow::new(
-                                    px(0.),
-                                    px(2.),
-                                    gpui_kit::rgba(0x00000033).into(),
-                                )
-                                .blur_radius(px(6.)),
-                            ])
-                            .child(components::artwork(
-                                palette,
-                                &self.image_cache,
-                                artwork_url.as_deref(),
-                                tokens::ALBUM_ARTWORK,
-                                CadenceIcon::MusicNote,
-                            )),
-                    )
+                    .child(detail_cover(
+                        palette,
+                        &self.image_cache,
+                        artwork_url.as_deref(),
+                        CadenceIcon::MusicNote,
+                    ))
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .items_start()
                             .gap_2()
-                            .child(components::page_title(palette, name))
+                            .child(
+                                components::page_title(palette, name)
+                                    .font_weight(gpui_kit::FontWeight::BOLD),
+                            )
                             .child(detail)
                             .child(
                                 div()
@@ -2784,6 +2784,46 @@ impl Render for AlbumPage {
 }
 
 /// The artwork-and-title band a detail page opens with.
+/// The colour an album or playlist cover is mostly made of, once it has loaded.
+fn cover_tint(
+    cache: &Entity<image_cache::BoundedImageCache>,
+    url: Option<&str>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<u32> {
+    let side =
+        f32::from(tokens::ALBUM_ARTWORK.size.to_pixels(window.rem_size())) * window.scale_factor();
+    cache.update(cx, |cache, cx| {
+        cache.cover_colour(url?, side.ceil() as u32, window, cx)
+    })
+}
+
+/// The cover at the head of an album or playlist page, lifted off the page by
+/// a soft shadow.
+fn detail_cover(
+    palette: CadencePalette,
+    cache: &Entity<image_cache::BoundedImageCache>,
+    url: Option<&str>,
+    fallback: CadenceIcon,
+) -> Div {
+    div()
+        .flex_none()
+        .rounded(tokens::ALBUM_ARTWORK.radius)
+        .shadow(vec![
+            gpui_kit::BoxShadow::new(px(0.), px(10.), gpui_kit::rgba(0x00000055).into())
+                .blur_radius(px(24.)),
+            gpui_kit::BoxShadow::new(px(0.), px(2.), gpui_kit::rgba(0x00000033).into())
+                .blur_radius(px(6.)),
+        ])
+        .child(components::artwork(
+            palette,
+            cache,
+            url,
+            tokens::ALBUM_ARTWORK,
+            fallback,
+        ))
+}
+
 fn page_header() -> Div {
     div()
         .flex()

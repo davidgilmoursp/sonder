@@ -12,7 +12,7 @@ use rspotify::{
     model::{
         AlbumId, AlbumType, ArtistId, FullAlbum, FullArtist, FullTrack, Id, Image, LibraryId,
         Market, PlayableItem, PlaylistId, SavedTrack, SearchResult, SearchType, SimplifiedAlbum,
-        SimplifiedArtist, SimplifiedPlaylist, SimplifiedTrack, TimeRange, TrackId,
+        SimplifiedArtist, SimplifiedPlaylist, SimplifiedTrack, TimeRange, TrackId, UserId,
     },
     prelude::{BaseClient, OAuthClient},
     scopes,
@@ -843,8 +843,13 @@ impl Spotify {
 
     /// Recent albums and singles from the artists the listener plays most.
     /// Spotify's own "new releases" feed is gone, so this asks each of the top
-    /// artists for their latest releases, a few at a time.
-    pub async fn new_from_top_artists(&self) -> Result<Vec<Album>> {
+    /// artists for their latest releases, a few at a time. With a playback
+    /// session, one batched metadata read answers for every artist at once; the
+    /// per-artist sweep is only the fallback.
+    pub async fn new_from_top_artists(
+        &self,
+        session: Option<librespot::core::session::Session>,
+    ) -> Result<Vec<Album>> {
         self.gated(async {
             self.require_top_read().await?;
             let top = self.top_artists().await?;
@@ -862,6 +867,20 @@ impl Spotify {
                 }
                 if !artists.iter().any(|known| known.id == followed.id) {
                     artists.push(followed);
+                }
+            }
+            let cutoff = release_cutoff(crate::model::NEW_RELEASE_DAYS);
+            if let Some(session) = session {
+                let ids: Vec<String> = artists
+                    .iter()
+                    .map(|artist| artist.id.id().to_owned())
+                    .collect();
+                match crate::made_for_you::session_new_releases(&session, &ids, &cutoff).await {
+                    Ok(albums) => return Ok(albums),
+                    Err(error) => log::warn!(
+                        "new releases: the playback session could not answer, \
+                         asking Spotify artist by artist: {error:#}"
+                    ),
                 }
             }
             // Once Spotify says "slow down", the remaining lookups must not go out.
@@ -894,7 +913,6 @@ impl Spotify {
                 .buffer_unordered(2)
                 .collect()
                 .await;
-            let cutoff = release_cutoff(crate::model::NEW_RELEASE_DAYS);
             let mut first_error = None;
             let mut albums: Vec<Album> = Vec::new();
             for result in results {
@@ -1124,6 +1142,44 @@ impl Spotify {
                 }
                 _ => bail!("Spotify returned an unexpected playlist search result"),
             }
+        })
+        .await
+    }
+
+    /// Makes an empty private playlist for the listener. Older sessions were
+    /// signed in before this permission was asked for and need consent again.
+    pub async fn create_playlist(&self, name: &str) -> Result<Playlist> {
+        self.gated(async {
+            let authorized = self
+                .client
+                .token
+                .lock()
+                .await
+                .map_err(|_| anyhow!("could not lock Spotify token state"))?
+                .as_ref()
+                .is_some_and(|token| token.scopes.contains("playlist-modify-private"));
+            if !authorized {
+                bail!(
+                    "To create playlists, sign out of Sonder and sign in again to grant playlist editing permission"
+                );
+            }
+            // Spotify no longer reads the user id; rspotify still asks for one.
+            let created = self
+                .client
+                .user_playlist_create(UserId::from_id("me")?, name, Some(false), None, None)
+                .await
+                .context("could not create the Spotify playlist")?;
+            Ok(Playlist {
+                provider: Provider::Spotify,
+                source_id: created.id.id().to_owned(),
+                name: created.name.into(),
+                owner: created
+                    .owner
+                    .display_name
+                    .map_or_else(|| SharedString::new_static("You"), SharedString::from),
+                track_count: 0,
+                artwork_url: artwork_url(&created.images),
+            })
         })
         .await
     }

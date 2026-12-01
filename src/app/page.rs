@@ -18,6 +18,8 @@ pub(super) enum PageEvent {
     StartRadio(model::Track),
     /// Who made this song.
     ShowCredits(model::Track),
+    /// The dialog that names and makes a new playlist.
+    CreatePlaylist,
     /// Settings, at the folders Local Files reads.
     OpenLocalFilesSettings,
 }

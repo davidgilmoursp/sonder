@@ -405,8 +405,7 @@ impl PlayerBar {
                                             .update(cx, |player, cx| player.cycle_repeat(cx));
                                     },
                                 )),
-                            ))
-                            .child(self.lyrics_button(palette, window, cx)),
+                            )),
                     )
                     .child(
                         div()
@@ -458,6 +457,7 @@ impl PlayerBar {
                             .on_click(|_, _, cx| windows::toggle_mini_player(cx)),
                         )
                     })
+                    .child(self.lyrics_button(palette, window, cx))
                     .child(self.queue_button(palette, window, cx))
                     .child(
                         components::icon_button(palette, "volume", volume_icon)
@@ -769,6 +769,8 @@ impl EventEmitter<CloseQueue> for QueueDrawer {}
 pub(super) struct QueueDrawer {
     player: Entity<player::Player>,
     tracks: Entity<track_list::TrackList>,
+    /// When the drawer was opened, while it is still sliding in.
+    entered: Option<std::time::Instant>,
     _tracks_subscription: Subscription,
 }
 
@@ -781,15 +783,41 @@ impl QueueDrawer {
             player: services::AppServices::player(cx),
             _tracks_subscription: page::forward(&tracks, cx),
             tracks,
+            entered: None,
         }
+    }
+
+    /// The drawer was just opened: it fades in while sliding in from the edge,
+    /// the way the lyrics panel does.
+    pub(super) fn opened(&mut self, cx: &mut Context<Self>) {
+        self.entered = Some(cx.background_executor().now());
+        cx.notify();
     }
 
     pub(super) fn close_menus(&mut self, cx: &mut Context<Self>) {
         self.tracks.update(cx, |list, cx| list.close_menu(cx));
     }
 
-    fn drawer(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = appearance::Appearance::palette(cx);
+        let arrival = match self.entered {
+            Some(at)
+                if !cx.reduce_motion()
+                    && cx.background_executor().now().saturating_duration_since(at)
+                        < lyrics_view::PANEL_ENTER =>
+            {
+                window.request_animation_frame();
+                lyrics_view::progress(
+                    cx.background_executor().now().saturating_duration_since(at),
+                    Duration::ZERO,
+                    lyrics_view::PANEL_ENTER,
+                )
+            }
+            _ => {
+                self.entered = None;
+                1.
+            }
+        };
         let player = self.player.read(cx);
         let playback_context = player.context().clone();
         self.tracks.update(cx, |list, cx| {
@@ -802,8 +830,9 @@ impl QueueDrawer {
             .occlude()
             .absolute()
             .top_0()
-            .right_0()
+            .right(px(-lyrics_view::PANEL_SLIDE * (1. - arrival)))
             .bottom_0()
+            .opacity(arrival)
             .w(tokens::QUEUE_DRAWER_WIDTH)
             .p_6()
             .bg(rgb(palette.surface))
@@ -837,8 +866,8 @@ impl QueueDrawer {
 }
 
 impl Render for QueueDrawer {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.drawer(cx)
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.drawer(window, cx)
     }
 }
 

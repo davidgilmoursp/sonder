@@ -35,6 +35,7 @@ pub(super) struct TrackList {
     /// Album already on screen, whose "Go to album" entry would go nowhere.
     current_album_id: Option<String>,
     library: Entity<library::Library>,
+    _library_subscription: Subscription,
     player: Entity<player::Player>,
     image_cache: Entity<image_cache::BoundedImageCache>,
 }
@@ -43,8 +44,12 @@ impl EventEmitter<PageEvent> for TrackList {}
 impl EventEmitter<LoadMoreTracks> for TrackList {}
 
 impl TrackList {
-    pub(super) fn new(cx: &mut App) -> Self {
+    pub(super) fn new(cx: &mut Context<Self>) -> Self {
+        let library = services::AppServices::library(cx);
+        // A like made from a row (or anywhere else) must repaint every heart.
+        let library_subscription = cx.observe(&library, |_, _, cx| cx.notify());
         Self {
+            _library_subscription: library_subscription,
             id: None,
             tracks: Arc::default(),
             playlist_tracks: None,
@@ -61,7 +66,7 @@ impl TrackList {
             menu_position: None,
             menu_generation: 0,
             current_album_id: None,
-            library: services::AppServices::library(cx),
+            library,
             player: services::AppServices::player(cx),
             image_cache: services::AppServices::image_cache(cx),
         }
@@ -274,8 +279,29 @@ impl TrackList {
                 .album_ref
                 .as_ref()
                 .is_some_and(|album| album.source_id.is_some());
+        let like = (provider == model::Provider::Spotify).then(|| {
+            let library = self.library.read(cx);
+            (
+                library.is_spotify_liked(&track),
+                library.spotify_like_busy(),
+            )
+        });
+        let like_track = track.clone();
         track_row::TrackRow::new(index, track, palette, self.image_cache.clone())
             .compact(compact)
+            .when_some(like, |row, (liked, busy)| {
+                row.like(
+                    liked,
+                    busy,
+                    cx.listener(move |this, _, _, cx| {
+                        this.library.update(cx, |library, cx| {
+                            // Read afresh: the heart on screen may be a frame old.
+                            let liked = library.is_spotify_liked(&like_track);
+                            library.set_spotify_liked(like_track.clone(), !liked, cx)
+                        });
+                    }),
+                )
+            })
             .dense(self.inline_rows)
             .hide_artwork(self.current_album_id.is_some())
             .when(can_navigate, |row| {

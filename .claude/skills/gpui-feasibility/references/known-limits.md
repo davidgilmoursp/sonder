@@ -32,6 +32,7 @@ Checked 2026-11-24 unless a row says otherwise.
 | Effect | Verdict | Why and the nearest alternative |
 |---|---|---|
 | Blur of elements or text, frosted glass behind a panel | ❌ | No filter in the style system; only box-shadow blur and the window material. Alternatives: pre-blurred image, fade plus slight size change for "defocus", window material. |
+| Dashed border | ✅ | `border_dashed()` at `GP/styled.rs:501`; `BorderStyle::Dashed` in `scene.rs:597`; the Windows renderer handles it (`vendor/gpui-pre-windows/src/shaders.hlsl`). Checked 2026-12-01. |
 | Rotate, scale, skew, translate on ordinary elements | ❌ | `Transformation` appears only for SVG and low-level paint (`GP/elements/svg.rs`, `scene.rs`, `window.rs`). Alternatives: animate absolute `left`/`top` for movement, change font size for scale, swap SVGs. |
 | Rounded clipping of children | ❌ | `overflow_hidden` clips to the rectangle only. Confirmed 2026-11-24: rounding the page container left square corners because each page paints its own square background. Alternative: overlay cap (`components::page_corner`), or round the child that paints. |
 | Text shadow or glow | ❌ | No `text_shadow` in `GP/styled.rs`. Alternative: a duplicate copy of the text behind it, offset, at low opacity. |

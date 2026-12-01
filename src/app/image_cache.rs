@@ -97,6 +97,9 @@ pub(super) struct BoundedImageCache {
     visibility_batches: HashMap<EntityId, u64>,
     visibility_generation: u64,
     invalidation_queued: bool,
+    /// The colour each cover is mostly made of, so it is read from the picture
+    /// once and not on every frame. Small: a few pages' worth of covers.
+    cover_colours: HashMap<String, Option<u32>>,
 }
 impl BoundedImageCache {
     pub(super) fn usage(&self) -> (usize, usize, bool) {
@@ -140,6 +143,7 @@ impl BoundedImageCache {
             visibility_batches: HashMap::new(),
             visibility_generation: 0,
             invalidation_queued: false,
+            cover_colours: HashMap::new(),
         });
         cx.observe_release(&cache, |cache, cx| {
             for item in cache.items.values() {
@@ -253,6 +257,30 @@ impl BoundedImageCache {
             true
         });
         self.recency.retain(|key| self.items.contains_key(key));
+    }
+
+    /// The colour `url`'s cover is mostly made of, as `0xRRGGBB`, once the
+    /// cover has loaded. Asking also waits on the cover for the calling view,
+    /// so it is drawn again when the picture arrives.
+    pub(super) fn cover_colour(
+        &mut self,
+        url: &str,
+        side: u32,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<u32> {
+        if let Some(colour) = self.cover_colours.get(url) {
+            return *colour;
+        }
+        let image = self
+            .load_sized(&Resource::Uri(url.to_owned().into()), side, window, cx)?
+            .ok()?;
+        let colour = dominant_colour(&image);
+        if self.cover_colours.len() >= 64 {
+            self.cover_colours.clear();
+        }
+        self.cover_colours.insert(url.to_owned(), colour);
+        colour
     }
 
     pub(super) fn artist_backdrop(
@@ -602,6 +630,60 @@ fn size_bucket(side: u32) -> u32 {
     STEPS.into_iter().find(|step| *step >= side).unwrap_or(2048)
 }
 
+/// The colour most of `image` is made of, as `0xRRGGBB`: the busiest of the
+/// coloured shades, so a mostly red cover with a bright yellow corner reads as
+/// red. Near-black and grey pixels carry no colour and are left out; a cover
+/// with none (black and white) falls back to its average grey.
+fn dominant_colour(image: &RenderImage) -> Option<u32> {
+    let size = image.size(0);
+    let (width, height) = (
+        usize::try_from(size.width.0).ok()?,
+        usize::try_from(size.height.0).ok()?,
+    );
+    let bytes = image.as_bytes(0)?;
+    if width == 0 || height == 0 || bytes.len() < width * height * 4 {
+        return None;
+    }
+    // About 64 by 64 samples is plenty to tell what a cover is mostly made of.
+    let step = (width.max(height) / 64).max(1);
+    // Shades are grouped by the top four bits of each channel: (count, sums).
+    let mut shades: HashMap<u32, (u32, u32, u32, u32)> = HashMap::new();
+    let mut grey = (0u32, 0u32, 0u32, 0u32);
+    for y in (0..height).step_by(step) {
+        for x in (0..width).step_by(step) {
+            let at = (y * width + x) * 4;
+            // Pictures are held as BGRA.
+            let (b, g, r, a) = (bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]);
+            if a < 128 {
+                continue;
+            }
+            let max = r.max(g).max(b);
+            let min = r.min(g).min(b);
+            if max < 46 {
+                continue;
+            }
+            let (r, g, b) = (u32::from(r), u32::from(g), u32::from(b));
+            grey = (grey.0 + 1, grey.1 + r, grey.2 + g, grey.3 + b);
+            // Saturation under a fifth is grey.
+            if u32::from(max - min) * 5 < u32::from(max) {
+                continue;
+            }
+            let entry = shades
+                .entry(((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4))
+                .or_default();
+            *entry = (entry.0 + 1, entry.1 + r, entry.2 + g, entry.3 + b);
+        }
+    }
+    // Ties go to the higher shade, so the same picture always gives the same
+    // colour whatever order the shades were found in.
+    let (count, r, g, b) = shades
+        .iter()
+        .max_by_key(|(key, shade)| (shade.0, **key))
+        .map(|(_, shade)| *shade)
+        .or((grey.0 > 0).then_some(grey))?;
+    Some(((r / count) << 16) | ((g / count) << 8) | (b / count))
+}
+
 fn blur_artist_image(source: &RenderImage) -> Result<Arc<RenderImage>, ImageCacheError> {
     let invalid = || ImageCacheError::Other(Arc::new(anyhow::anyhow!("invalid artist image")));
     let size = source.size(0);
@@ -631,6 +713,39 @@ fn blur_artist_image(source: &RenderImage) -> Result<Arc<RenderImage>, ImageCach
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A picture made from `(r, g, b)` for each `(x, y)`, held as BGRA.
+    fn picture(side: u32, colour: impl Fn(u32, u32) -> (u8, u8, u8)) -> RenderImage {
+        RenderImage::new([image::Frame::new(image::RgbaImage::from_fn(
+            side,
+            side,
+            |x, y| {
+                let (r, g, b) = colour(x, y);
+                image::Rgba([b, g, r, 255])
+            },
+        ))])
+    }
+
+    #[test]
+    fn a_cover_reads_as_the_colour_most_of_it_is() {
+        // Mostly red, with a bright yellow corner and a dark band.
+        let cover = picture(200, |x, y| match (x, y) {
+            (150.., ..50) => (240, 180, 50),
+            (_, 170..) => (30, 20, 25),
+            _ => (196, 52, 44),
+        });
+        let colour = dominant_colour(&cover).unwrap();
+        let (r, g, b) = ((colour >> 16) as u8, (colour >> 8) as u8, colour as u8);
+        assert!(r > 180 && g < 70 && b < 60, "{r} {g} {b}");
+    }
+
+    #[test]
+    fn greys_have_no_colour_but_still_give_an_average_and_black_gives_none() {
+        let grey = picture(64, |_, _| (120, 120, 120));
+        assert_eq!(dominant_colour(&grey), Some(0x787878));
+        let black = picture(64, |_, _| (5, 5, 5));
+        assert_eq!(dominant_colour(&black), None);
+    }
 
     struct ArtworkProbe {
         cache: Entity<BoundedImageCache>,
@@ -1145,6 +1260,7 @@ mod tests {
             visibility_batches: HashMap::new(),
             visibility_generation: 0,
             invalidation_queued: false,
+            cover_colours: HashMap::new(),
         };
 
         cache.touch(&first);

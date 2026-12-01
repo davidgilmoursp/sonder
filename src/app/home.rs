@@ -840,7 +840,7 @@ impl HomePage {
                     .child(div().px(rem(6.)).pb(rem(6.)).child(heading(
                         palette,
                         "home-releases-heading".to_owned(),
-                        "New from artists you play".into(),
+                        "New releases for you".into(),
                         20.,
                     )))
                     .children((0..RAIL_ROWS).map(|_| {
@@ -948,7 +948,7 @@ impl HomePage {
                         .child(heading(
                             palette,
                             "home-releases-heading".to_owned(),
-                            "New from artists you play".into(),
+                            "New releases for you".into(),
                             20.,
                         ))
                         .when(releases.albums.len() > RAIL_ROWS, |header| {

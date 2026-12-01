@@ -38,6 +38,46 @@ use Tag::{Better, Fixed, New};
 /// release at the top of the first month when bumping the version.
 const MONTHS: &[Month] = &[
     Month {
+        name: "December 2026",
+        days: &[Day {
+            date: "Dec 1, 2026",
+            releases: &[Release {
+                version: "0.8.86",
+                notes: &[
+                    Note(
+                        New,
+                        "Create playlists. With none yet, a dashed Create playlist button sits under Playlists in the sidebar, and the Playlists page has a Create playlist button too. Name it and Sonder opens it. If it says it needs permission, sign out and back in once.",
+                    ),
+                    Note(
+                        New,
+                        "Album and playlist pages tint the top of the page with the colour most of the cover is made of, and playlist covers are now as big as album covers.",
+                    ),
+                    Note(
+                        New,
+                        "Hover a song and a heart appears beside its time, to like it or unlike it right from the list.",
+                    ),
+                    Note(
+                        Better,
+                        "New releases for you on Home (it was New from artists you play) now looks at every artist in one request through your playback connection, so it keeps showing up when Spotify is rate limiting Sonder.",
+                    ),
+                    Note(
+                        Better,
+                        "The lyrics panel slides in and its lines ripple out from the one being sung, and the queue slides in the same way.",
+                    ),
+                    Note(
+                        Better,
+                        "The lyrics button now sits with Mini player and Queue, with a new icon that is easier to tell apart from the queue's.",
+                    ),
+                    Note(Better, "Album titles are bold."),
+                    Note(
+                        Fixed,
+                        "Albums by two or more artists no longer show a stray space before the comma, like “glaive , kurtains”.",
+                    ),
+                ],
+            }],
+        }],
+    },
+    Month {
         name: "November 2026",
         days: &[
             Day {
@@ -1429,10 +1469,10 @@ mod tests {
 
     #[test]
     fn each_month_names_the_versions_it_spans() {
-        assert_eq!(
-            month_range(&MONTHS[0]),
-            format!("0.8.0 – {}", env!("CARGO_PKG_VERSION"))
-        );
+        // The newest month runs up to the version being built.
+        let current = env!("CARGO_PKG_VERSION");
+        assert_eq!(month_range(&MONTHS[0]), format!("0.8.86 – {current}"));
+        assert_eq!(month_range(&MONTHS[1]), "0.8.0 – 0.8.85");
         assert_eq!(month_range(&MONTHS[MONTHS.len() - 1]), "0.1.0 – 0.4.1");
     }
 }

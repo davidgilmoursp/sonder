@@ -110,12 +110,8 @@ pub(super) const ARTIST_ARTWORK: ArtworkSize = ArtworkSize {
     size: Rems(15.),
     radius: Rems(1.5),
 };
-pub(super) const COLLECTION_ARTWORK: ArtworkSize = ArtworkSize {
-    size: Rems(11.),
-    radius: Rems(1.75),
-};
 
-/// The cover on an album page, a step larger than other collections.
+/// The cover on an album or playlist page, a step larger than other collections.
 pub(super) const ALBUM_ARTWORK: ArtworkSize = ArtworkSize {
     size: Rems(14.5),
     radius: Rems(2.25),

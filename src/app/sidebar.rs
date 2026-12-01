@@ -9,6 +9,8 @@ pub(super) enum SidebarEvent {
         playlist: model::Playlist,
         origin: Route,
     },
+    /// The dashed button shown while there are no playlists.
+    CreatePlaylist,
 }
 
 /// A library route the rail links to.
@@ -672,6 +674,8 @@ impl Sidebar {
             library.playlists().clone()
         };
         let pins = library.pinned_playlists().clone();
+        // Nothing to list once the library has settled: offer the first one.
+        let show_create = playlists.is_empty() && library.loaded();
         let catalog_changed = !Arc::ptr_eq(&self.playlist_source, &playlists);
         let pins_changed = !Arc::ptr_eq(&self.pinned_source, &pins)
             && self.pinned_source.as_ref() != pins.as_ref();
@@ -910,6 +914,59 @@ impl Sidebar {
                 .flex_1()
                 .min_h_0(),
             );
+        let rail = collapsed && progress <= 0.001;
+        let create_button = components::button(palette, "sidebar-create-playlist")
+            .test_support()
+            .aria_label("Create playlist")
+            .h(Rems(2.75))
+            .when(rail, |button| {
+                // The rail shows just the plus, in the size of a cover.
+                button
+                    .size(tokens::SIDEBAR_PLAYLIST_ARTWORK.size)
+                    .mx_auto()
+                    .rounded(tokens::SIDEBAR_PLAYLIST_ARTWORK.radius)
+            })
+            .when(!rail, |button| button.w_full().rounded_lg().gap_2())
+            .flex()
+            .items_center()
+            .justify_center()
+            .border_1()
+            .border_dashed()
+            .border_color(rgb(palette.border))
+            .text_size(tokens::BODY_TEXT)
+            .font_weight(gpui_kit::FontWeight::MEDIUM)
+            .text_color(rgb(palette.text_muted))
+            .hover(|style| {
+                style
+                    .bg(rgb(palette.control))
+                    .text_color(rgb(palette.text_primary))
+            })
+            .child(components::icon(
+                CadenceIcon::Plus,
+                tokens::CONTROL_ICON,
+                palette.text_muted,
+            ))
+            .when(!rail, |button| {
+                button.child(div().whitespace_nowrap().child("Create playlist"))
+            })
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::CreatePlaylist)));
+        let create_section = div()
+            .px(row_pad)
+            .flex()
+            .flex_col()
+            .gap_2()
+            .when(labels_shown, |section| {
+                section.child(
+                    collapsing(
+                        div().child(components::section_label(palette, "Playlists")),
+                        progress,
+                        SECTION_LABEL_HEIGHT,
+                        Rems(0.5),
+                    )
+                    .opacity(progress),
+                )
+            })
+            .child(create_button);
         let toggle_focus_visible = components::is_focus_visible(&self.toggle_focus, window);
         let brand_fill = div()
             .h_12()
@@ -1046,7 +1103,12 @@ impl Sidebar {
                                 }),
                         )
                     })
-                    .when(!show_pinned, |panel| panel.child(div().flex_1()))
+                    .when(show_create, |panel| {
+                        panel.child(create_section).child(div().flex_1())
+                    })
+                    .when(!show_pinned && !show_create, |panel| {
+                        panel.child(div().flex_1())
+                    })
                     .children(self.update_card(
                         palette,
                         collapsed && progress <= 0.001,

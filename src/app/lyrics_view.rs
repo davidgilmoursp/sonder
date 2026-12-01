@@ -34,8 +34,8 @@ const NOW_PLAYING_MIN_WIDTH: f32 = 62.;
 /// Where the current line sits, as a share of the height.
 const CURRENT_AT: f32 = 0.34;
 /// The panel arriving: it fades in while sliding in from the right edge.
-const PANEL_ENTER: Duration = Duration::from_millis(220);
-const PANEL_SLIDE: f32 = 24.;
+pub(super) const PANEL_ENTER: Duration = Duration::from_millis(220);
+pub(super) const PANEL_SLIDE: f32 = 24.;
 /// The lines arriving once the panel is up: the one being sung first, the rest
 /// spreading out from it a beat apart, by fading only.
 const RIPPLE_LEAD: Duration = Duration::from_millis(60);
@@ -50,7 +50,7 @@ fn ease_out(progress: f32) -> f32 {
 }
 
 /// How far an animation that began `elapsed` ago, after `delay`, has got.
-fn progress(elapsed: Duration, delay: Duration, length: Duration) -> f32 {
+pub(super) fn progress(elapsed: Duration, delay: Duration, length: Duration) -> f32 {
     ease_out(elapsed.saturating_sub(delay).as_secs_f32() / length.as_secs_f32())
 }
 

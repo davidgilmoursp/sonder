@@ -2026,8 +2026,7 @@ fn tab_reaches_the_sidebar_rows_and_enter_opens_the_focused_row() {
 fn space_activates_a_focused_transport_control_instead_of_toggling_playback() {
     let mut fixture = Fixture::new(false);
     fixture.tab_to("progress-slider");
-    // Back past the lyrics and repeat buttons to Next.
-    fixture.press("shift-tab");
+    // Back past the repeat button to Next.
     fixture.press("shift-tab");
     fixture.press("shift-tab");
 
@@ -2792,6 +2791,127 @@ fn sidebar_shows_unpinned_playlists_truncates_names_and_virtualizes_long_librari
     };
     assert_eq!(playlist.source_id, "playlist-0");
     assert_eq!(offset, 0);
+}
+
+/// A library that has loaded and holds no playlists.
+fn library_without_playlists(fixture: &mut Fixture) {
+    fixture.update(|_, cx| {
+        services::AppServices::library(cx).update(cx, |library, cx| {
+            library.handle_backend_event(
+                BackendEvent::LibraryLoaded {
+                    generation: 0,
+                    liked_tracks: vec![track(0)],
+                    playlists: vec![],
+                },
+                0,
+                cx,
+            );
+        });
+    });
+}
+
+#[test]
+fn with_no_playlists_the_sidebar_offers_to_make_one_and_opens_it_once_made() {
+    let mut fixture = Fixture::new(false);
+    library_without_playlists(&mut fixture);
+    fixture.update(|window, cx| {
+        assert!(window.try_find("create-playlist-card").is_none());
+        window.click("sidebar-create-playlist", cx);
+    });
+    fixture.update(|window, cx| {
+        assert!(window.try_find("create-playlist-card").is_some());
+        window.click("create-playlist-submit", cx);
+    });
+    let BackendCommand::CreatePlaylist { name, respond } =
+        fixture.backend.commands.try_recv().expect("create request")
+    else {
+        panic!("expected a playlist to be created");
+    };
+    // The field was left empty, so the default name is used.
+    assert_eq!(name, "My playlist #1");
+    fixture.no_commands();
+    respond
+        .send(Ok(model::Playlist {
+            source_id: "made".into(),
+            name: name.into(),
+            ..paged_playlist()
+        }))
+        .unwrap();
+    fixture.update(|_, _| {});
+    let BackendCommand::LoadPlaylist { playlist, .. } = fixture
+        .backend
+        .commands
+        .try_recv()
+        .expect("open the new playlist")
+    else {
+        panic!("expected the new playlist to open");
+    };
+    assert_eq!(playlist.source_id, "made");
+    assert_eq!(fixture.route(), Route::Playlist);
+    fixture.update(|window, cx| {
+        assert!(window.try_find("create-playlist-card").is_none());
+        // Now there is one, so the dashed button gives way to the list.
+        assert!(window.try_find("sidebar-create-playlist").is_none());
+        assert!(window.try_find(("sidebar-playlist", 0usize)).is_some());
+        let _ = cx;
+    });
+}
+
+#[test]
+fn a_refused_playlist_says_why_keeps_the_dialog_and_escape_closes_it() {
+    let mut fixture = Fixture::new(false);
+    library_without_playlists(&mut fixture);
+    fixture.update(|window, cx| window.click("sidebar-create-playlist", cx));
+    fixture.update(|window, cx| window.click("create-playlist-submit", cx));
+    let BackendCommand::CreatePlaylist { respond, .. } =
+        fixture.backend.commands.try_recv().expect("create request")
+    else {
+        panic!("expected a playlist to be created");
+    };
+    // While it is being made, Escape must not throw the answer away.
+    fixture.update(|window, cx| window.press("escape", cx));
+    fixture.update(|window, _| assert!(window.try_find("create-playlist-card").is_some()));
+    respond
+        .send(Err(anyhow::anyhow!("sign in again to grant permission")))
+        .unwrap();
+    fixture.cx.run_until_parked();
+    fixture.update(|window, _| {
+        assert!(window.try_find("create-playlist-error").is_some());
+        assert!(window.try_find("create-playlist-card").is_some());
+    });
+    fixture.update(|window, cx| window.press("escape", cx));
+    fixture.update(|window, _| assert!(window.try_find("create-playlist-card").is_none()));
+    fixture.no_commands();
+}
+
+#[test]
+fn the_dashed_button_is_only_for_an_empty_list_and_the_playlists_page_has_its_own() {
+    let mut fixture = Fixture::new(false);
+    fixture.update(|_, cx| {
+        services::AppServices::library(cx).update(cx, |library, cx| {
+            library.handle_backend_event(
+                BackendEvent::LibraryLoaded {
+                    generation: 0,
+                    liked_tracks: vec![track(0)],
+                    playlists: vec![paged_playlist()],
+                },
+                0,
+                cx,
+            );
+        });
+    });
+    fixture.update(|window, cx| {
+        assert!(window.try_find("sidebar-create-playlist").is_none());
+        window.click("nav-playlist", cx);
+    });
+    assert_eq!(fixture.route(), Route::Playlists);
+    fixture.update(|window, cx| {
+        window.click("playlists-create", cx);
+    });
+    fixture.update(|window, _| assert!(window.try_find("create-playlist-card").is_some()));
+    fixture.press("escape");
+    fixture.update(|window, _| assert!(window.try_find("create-playlist-card").is_none()));
+    fixture.no_commands();
 }
 
 #[test]
@@ -3580,6 +3700,24 @@ fn discography_cards_fit_the_available_width_at_narrow_and_wide_sizes() {
         });
         fixture.no_commands();
     }
+}
+
+#[test]
+fn the_heart_on_a_track_row_likes_and_unlikes_that_song() {
+    let mut fixture = Fixture::new(false);
+    // Song 1 is already liked in the fixture, so its heart takes the like back.
+    fixture.update(|window, cx| {
+        window.hover(("spotify-track", 1usize), cx);
+        window.click(("track-like", 1usize), cx);
+    });
+    let BackendCommand::SetSpotifyLiked {
+        track: sent, liked, ..
+    } = fixture.backend.commands.try_recv().expect("like request")
+    else {
+        panic!("Spotify write")
+    };
+    assert_eq!(sent, track(1));
+    assert!(!liked);
 }
 
 #[test]

@@ -524,6 +524,16 @@ impl Library {
         cx.notify();
     }
 
+    /// A playlist the listener just made goes first in their list, ahead of
+    /// the next sync, which finds it on Spotify too.
+    pub(super) fn playlist_created(&mut self, playlist: model::Playlist, cx: &mut Context<Self>) {
+        let mut playlists = Vec::with_capacity(self.playlists.len() + 1);
+        playlists.push(playlist);
+        playlists.extend(self.playlists.iter().cloned());
+        self.playlists = playlists.into();
+        cx.notify();
+    }
+
     pub(super) fn set_playlist_pinned(
         &mut self,
         playlist: model::Playlist,
