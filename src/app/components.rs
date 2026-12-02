@@ -92,6 +92,27 @@ pub(super) fn cover_wash(palette: CadencePalette, colour: u32, cx: &App) -> AnyE
     }
 }
 
+/// A cover on a scrolling page runs under the toolbar. This covers the rows
+/// that scroll up there with the page's own colour, and is clear at rest so
+/// the cover's wash shows. `scrolled` is how far the page has moved.
+pub(super) fn toolbar_scrim(palette: CadencePalette, scrolled: Pixels, window: &Window) -> Div {
+    let amount = (f32::from(scrolled) / f32::from(window.rem_size() * 6.)).clamp(0., 1.);
+    let bar = tokens::TOOLBAR_HEIGHT.to_pixels(window.rem_size());
+    let page = rgb(palette.surface);
+    let scrim = div().absolute().top_0().left_0().right_0().h(bar + px(32.));
+    if amount <= 0. {
+        // Nothing to cover, so nothing to paint.
+        return scrim.h_0();
+    }
+    scrim
+        .child(div().h(bar).w_full().bg(page.opacity(amount)))
+        .child(div().h(px(32.)).w_full().bg(gpui_kit::linear_gradient(
+            180.,
+            gpui_kit::linear_color_stop(page.opacity(amount), 0.),
+            gpui_kit::linear_color_stop(page.opacity(0.), 1.),
+        )))
+}
+
 /// The keyboard focus ring's stroke, the same physical width as `border_2`.
 const FOCUS_RING_WIDTH: Pixels = px(2.);
 
@@ -409,6 +430,7 @@ fn text_menu_row(row: Stateful<Div>, label: &'static str, color: u32) -> Statefu
         "Play now" => CadenceIcon::Play,
         "Play next" => CadenceIcon::SkipForward,
         "Add to queue" => CadenceIcon::Queue,
+        "Add to playlist" => CadenceIcon::Plus,
         "Go to artist" => CadenceIcon::Person,
         "Go to album" => CadenceIcon::MusicNote,
         "Open track in Spotify" => CadenceIcon::ArrowUpRight,
@@ -989,21 +1011,35 @@ impl HoverTransition {
         highlight: u32,
         reduce_motion: bool,
     ) -> gpui_kit::Rgba {
+        self.color_over(window, rgb(base), rgb(highlight), reduce_motion)
+    }
+
+    /// Like [`Self::color`], for fills that may be see-through. Pick a `base`
+    /// with the highlight's own colour when it is clear, so the fade does not
+    /// pass through a darker or lighter tone on the way.
+    pub(super) fn color_over(
+        self,
+        window: &mut Window,
+        base: gpui_kit::Rgba,
+        highlight: gpui_kit::Rgba,
+        reduce_motion: bool,
+    ) -> gpui_kit::Rgba {
         if !reduce_motion && !self.remaining.is_zero() {
             let view = window.current_view();
             window.on_next_frame(move |_, cx| cx.notify(view));
         }
-        let alpha = if reduce_motion {
+        let amount = if reduce_motion {
             self.target
         } else {
             self.from
         };
-        let channel = |shift: u32| {
-            let a = ((base >> shift) & 255u32) as f32;
-            let b = ((highlight >> shift) & 255u32) as f32;
-            (a + (b - a) * alpha).round() as u32
-        };
-        rgb((channel(16) << 16) | (channel(8) << 8) | channel(0))
+        let mix = |a: f32, b: f32| a + (b - a) * amount;
+        gpui_kit::Rgba {
+            r: mix(base.r, highlight.r),
+            g: mix(base.g, highlight.g),
+            b: mix(base.b, highlight.b),
+            a: mix(base.a, highlight.a),
+        }
     }
 
     pub(super) fn apply<T: Styled + IntoElement + 'static>(
@@ -1014,9 +1050,32 @@ impl HoverTransition {
         highlight: u32,
         reduce_motion: bool,
     ) -> AnyElement {
+        self.apply_over(row, window, rgb(base), rgb(highlight), reduce_motion)
+    }
+
+    pub(super) fn apply_over<T: Styled + IntoElement + 'static>(
+        self,
+        row: T,
+        window: &mut Window,
+        base: gpui_kit::Rgba,
+        highlight: gpui_kit::Rgba,
+        reduce_motion: bool,
+    ) -> AnyElement {
         // Only the color changes: pointer tracking and nested controls retain identity.
-        row.bg(self.color(window, base, highlight, reduce_motion))
+        row.bg(self.color_over(window, base, highlight, reduce_motion))
             .into_any_element()
+    }
+}
+
+/// The faint band under every other song row. It is a veil of the page's
+/// opposite tone, so it also reads over a cover colour.
+pub(super) fn row_stripe(palette: CadencePalette) -> gpui_kit::Rgba {
+    let surface = palette.surface;
+    let brightness = ((surface >> 16) & 0xff) + ((surface >> 8) & 0xff) + (surface & 0xff);
+    if brightness < 384 {
+        gpui_kit::rgba(0xffffff0a)
+    } else {
+        gpui_kit::rgba(0x00000009)
     }
 }
 

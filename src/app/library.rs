@@ -534,6 +534,19 @@ impl Library {
         cx.notify();
     }
 
+    /// One more song in `playlist`, as the sidebar and lists count them.
+    pub(super) fn playlist_grew(&mut self, playlist: &model::Playlist, cx: &mut Context<Self>) {
+        let mut playlists = self.playlists.to_vec();
+        if let Some(found) = playlists
+            .iter_mut()
+            .find(|candidate| candidate.source_id == playlist.source_id)
+        {
+            found.track_count += 1;
+            self.playlists = playlists.into();
+            cx.notify();
+        }
+    }
+
     pub(super) fn set_playlist_pinned(
         &mut self,
         playlist: model::Playlist,

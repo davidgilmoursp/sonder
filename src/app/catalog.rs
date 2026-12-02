@@ -230,7 +230,7 @@ struct PlaylistSnapshot {
     playlist: model::Playlist,
     tracks: Rc<RefCell<playlist_buffer::PlaylistBuffer>>,
     next_offset: Option<u32>,
-    scroll: gpui_kit::UniformListScrollHandle,
+    scroll: gpui_kit::ListOffset,
     loaded_at: SystemTime,
 }
 
@@ -238,7 +238,7 @@ struct AlbumSnapshot {
     reference: model::AlbumRef,
     album: Option<model::Album>,
     tracks: Arc<[model::Track]>,
-    scroll: gpui_kit::UniformListScrollHandle,
+    scroll: gpui_kit::ListOffset,
     loaded_at: SystemTime,
 }
 
@@ -255,14 +255,16 @@ pub(super) struct PlaylistPage {
     tracks: Rc<RefCell<playlist_buffer::PlaylistBuffer>>,
     loaded: bool,
     next_offset: Option<u32>,
-    _pagination_subscription: Subscription,
     error: Option<SharedString>,
     request: Option<gpui_kit::Task<()>>,
     library: Entity<library::Library>,
     player: Entity<player::Player>,
     image_cache: Entity<image_cache::BoundedImageCache>,
     track_list: Entity<TrackList>,
+    /// The page's scroll position: the header and songs scroll together.
+    rows: track_list::PageRows,
     _list_subscription: Subscription,
+    _list_observer: Subscription,
 }
 
 impl EventEmitter<PageEvent> for PlaylistPage {}
@@ -282,17 +284,19 @@ impl PlaylistPage {
             tracks: Rc::default(),
             loaded: false,
             next_offset: None,
-            _pagination_subscription: cx.subscribe(
-                &track_list,
-                |this, _, range: &track_list::LoadMoreTracks, cx| {
-                    this.request_visible(range.0.clone(), cx)
-                },
-            ),
             error: None,
             request: None,
             library: services::AppServices::library(cx),
             player: services::AppServices::player(cx),
             image_cache: services::AppServices::image_cache(cx),
+            rows: track_list::PageRows::new(cx, |page: &mut Self, cx| {
+                // Fetch the songs this part of the playlist has not loaded.
+                let songs = page.rows.songs_shown();
+                if !songs.is_empty() {
+                    page.request_visible(songs, cx);
+                }
+            }),
+            _list_observer: cx.observe(&track_list, |_, _, cx| cx.notify()),
             _list_subscription: page::forward(&track_list, cx),
             track_list,
         }
@@ -352,7 +356,7 @@ impl PlaylistPage {
                 playlist,
                 tracks: self.tracks.clone(),
                 next_offset: self.next_offset,
-                scroll: self.track_list.read(cx).scroll_handle(),
+                scroll: self.rows.offset(),
                 loaded_at,
             });
         self.request = None;
@@ -373,8 +377,8 @@ impl PlaylistPage {
                     cx,
                 );
                 list.set_playlist_context(saved.playlist, self.next_offset, false);
-                list.restore_scroll(saved.scroll, cx);
             });
+            self.rows.restore(saved.scroll);
             cx.notify();
             return;
         }
@@ -390,6 +394,25 @@ impl PlaylistPage {
         self.next_offset = Some(0);
         self.fetch_page(playlist, 0, cx);
         cx.notify();
+    }
+
+    /// A song was added to this playlist elsewhere: forget what is held, so
+    /// the next time it opens it is read again.
+    pub(super) fn stale(&mut self, source_id: &str, _cx: &mut Context<Self>) {
+        if self
+            .selected
+            .as_ref()
+            .is_some_and(|selected| selected.source_id == source_id)
+        {
+            self.loaded_at = None;
+        }
+        if self
+            .previous
+            .as_ref()
+            .is_some_and(|saved| saved.playlist.source_id == source_id)
+        {
+            self.previous = None;
+        }
     }
 
     fn request_visible(&mut self, range: Range<usize>, cx: &mut Context<Self>) {
@@ -1405,10 +1428,13 @@ pub(super) struct AlbumPage {
     player: Entity<player::Player>,
     image_cache: Entity<image_cache::BoundedImageCache>,
     track_list: Entity<TrackList>,
+    /// The page's scroll position: the header and songs scroll together.
+    rows: track_list::PageRows,
     /// Only present while a review is open, so it costs nothing at rest.
     review: Option<Entity<review::ReviewList>>,
     review_subscriptions: Vec<Subscription>,
     _list_subscription: Subscription,
+    _list_observer: Subscription,
 }
 
 impl EventEmitter<PageEvent> for AlbumPage {}
@@ -1430,6 +1456,9 @@ impl AlbumPage {
             image_cache: services::AppServices::image_cache(cx),
             review: None,
             review_subscriptions: Vec::new(),
+            rows: track_list::PageRows::new(cx, |_, _| {}),
+            // The list is drawn by this page, so a change to it redraws this.
+            _list_observer: cx.observe(&track_list, |_, _, cx| cx.notify()),
             _list_subscription: page::forward(&track_list, cx),
             track_list,
         }
@@ -1561,7 +1590,7 @@ impl AlbumPage {
                     reference,
                     album: self.album.clone(),
                     tracks: self.tracks.clone(),
-                    scroll: self.track_list.read(cx).scroll_handle(),
+                    scroll: self.rows.offset(),
                     loaded_at,
                 });
             self.request = None;
@@ -1582,8 +1611,8 @@ impl AlbumPage {
                         cx,
                     );
                     list.set_current_album_id(Some(source_id), cx);
-                    list.restore_scroll(saved.scroll, cx);
                 });
+                self.rows.restore(saved.scroll);
                 cx.notify();
                 return true;
             }
@@ -2114,12 +2143,15 @@ impl Render for SearchPage {
     }
 }
 
-impl Render for PlaylistPage {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tracks = self.tracks.clone();
-        let loaded = self.loaded;
-        let empty = tracks.borrow().is_empty();
-        let has_tracks = tracks.borrow().tracks().next().is_some();
+impl PlaylistPage {
+    fn artwork_url(&self) -> Option<String> {
+        self.selected
+            .as_ref()
+            .and_then(|playlist| playlist.artwork_url.clone())
+    }
+
+    /// The cover, title and buttons the page opens with.
+    fn header(&self, cx: &mut Context<Self>) -> Div {
         let pinned = self
             .selected
             .as_ref()
@@ -2138,24 +2170,169 @@ impl Render for PlaylistPage {
                 )
             },
         );
-        let artwork_url = self
-            .selected
-            .as_ref()
-            .and_then(|playlist| playlist.artwork_url.clone());
+        let artwork_url = self.artwork_url();
         let palette = appearance::Appearance::palette(cx);
-        let list = if let Some(error) = self.error.as_deref().filter(|_| !has_tracks) {
-            let denied = error.contains("denied");
-            components::empty_state(
+        let playback_tracks = self.tracks.clone();
+        page_header()
+            .child(detail_cover(
                 palette,
-                if denied {
-                    CadenceIcon::Lock
-                } else {
-                    CadenceIcon::Playlist
-                },
-                "Couldn’t open this playlist",
-                Some(error.to_owned().into()),
+                &self.image_cache,
+                artwork_url.as_deref(),
+                CadenceIcon::Playlist,
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap_2()
+                    .child(
+                        components::page_title(palette, name)
+                            .w_full()
+                            .text_ellipsis()
+                            .line_clamp(2),
+                    )
+                    .child(components::page_detail(palette, detail))
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .mt_2()
+                            .child(
+                                components::pill(palette, "playlist-play", "Play", true)
+                                    .test_support()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.play(&playback_tracks, cx);
+                                    })),
+                            )
+                            .child(
+                                components::icon_button(
+                                    palette,
+                                    "playlist-pin",
+                                    if pinned {
+                                        CadenceIcon::PinFilled
+                                    } else {
+                                        CadenceIcon::Pin
+                                    },
+                                )
+                                .bg(rgb(if pinned {
+                                    palette.selection
+                                } else {
+                                    palette.control
+                                }))
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        if let Some(playlist) = this.selected.clone() {
+                                            this.library.update(cx, |library, cx| {
+                                                library.set_playlist_pinned(playlist, !pinned, cx)
+                                            });
+                                        }
+                                        cx.notify();
+                                    },
+                                )),
+                            ),
+                    ),
             )
-            .into_any_element()
+    }
+
+    /// The way to try again after a failed load.
+    fn retry_button(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let error = self.error.clone()?;
+        let palette = appearance::Appearance::palette(cx);
+        let has_tracks = self.tracks.borrow().tracks().next().is_some();
+        Some(
+            components::button(palette, "playlist-retry-page")
+                .test_support()
+                .h_10()
+                .child(if has_tracks {
+                    "Retry loading tracks"
+                } else {
+                    "Try again"
+                })
+                .tooltip(move |window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(error.clone()).build(window, cx)
+                })
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.load_more(cx);
+                })),
+        )
+    }
+
+    /// One item of the scrolling page: the header, the column titles, a song,
+    /// or the foot.
+    fn list_item(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let palette = appearance::Appearance::palette(cx);
+        let pad = Rems(2.).to_pixels(window.rem_size());
+        let songs = self.track_list.read(cx).track_count();
+        if index == 0 {
+            let wash = cover_tint(&self.image_cache, self.artwork_url().as_deref(), window, cx)
+                .map(|colour| components::cover_wash(palette, colour, cx));
+            return div()
+                .relative()
+                .w_full()
+                .px_8()
+                .pt(DETAIL_HEADER_PADDING + tokens::TOOLBAR_HEIGHT)
+                .children(wash)
+                .child(self.header(cx))
+                .into_any_element();
+        }
+        if index == 1 {
+            return div()
+                .w_full()
+                .pl(pad)
+                .pr(pad + px(16.))
+                .child(self.track_list.read(cx).column_titles(palette, window))
+                .into_any_element();
+        }
+        if index < track_list::ROWS_BEFORE + songs {
+            let compact = self.track_list.read(cx).is_compact(window);
+            let row = self.track_list.update(cx, |list, cx| {
+                list.row(index - track_list::ROWS_BEFORE, compact, window, cx)
+            });
+            return div()
+                .w_full()
+                .pl(pad)
+                .pr(pad + px(16.))
+                .child(row)
+                .into_any_element();
+        }
+        div().w_full().h(pad).into_any_element()
+    }
+}
+
+impl Render for PlaylistPage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tracks = self.tracks.clone();
+        let loaded = self.loaded;
+        let empty = tracks.borrow().is_empty();
+        let has_tracks = tracks.borrow().tracks().next().is_some();
+        let artwork_url = self.artwork_url();
+        let palette = appearance::Appearance::palette(cx);
+        // Songs scroll with the page. Anything else (a failure, nothing
+        // selected, an empty playlist, a placeholder) is short and sits under
+        // the header.
+        let content = if let Some(error) = self.error.as_deref().filter(|_| !has_tracks) {
+            let denied = error.contains("denied");
+            Some(
+                components::empty_state(
+                    palette,
+                    if denied {
+                        CadenceIcon::Lock
+                    } else {
+                        CadenceIcon::Playlist
+                    },
+                    "Couldn’t open this playlist",
+                    Some(error.to_owned().into()),
+                )
+                .into_any_element(),
+            )
         } else if let Some(playlist) = self.selected.as_ref().filter(|_| !empty) {
             let list_id = (
                 ElementId::from("playlist-tracks"),
@@ -2169,123 +2346,89 @@ impl Render for PlaylistPage {
                 );
                 list.show_playlist(list_id, tracks.clone(), cx);
             });
-            self.track_list.clone().into_any_element()
+            None
         } else if self.selected.is_none() {
-            components::empty_state(palette, CadenceIcon::Playlist, "No playlist selected", None)
-                .into_any_element()
-        } else if loaded && self.next_offset.is_none() {
-            components::empty_state(
-                palette,
-                CadenceIcon::Playlist,
-                "This playlist is empty",
-                Some("Add songs in Spotify and they will show up here.".into()),
-            )
-            .into_any_element()
-        } else {
-            components::list_skeleton(palette).into_any_element()
-        };
-        let list = div().flex_1().min_h_0().flex().flex_col().child(list).when(
-            self.error.is_some(),
-            |container| {
-                container.child(
-                    components::button(palette, "playlist-retry-page")
-                        .test_support()
-                        .h_10()
-                        .child(if has_tracks {
-                            "Retry loading tracks"
-                        } else {
-                            "Try again"
-                        })
-                        .tooltip({
-                            let error = self.error.clone().unwrap_or_default();
-                            move |window, cx| {
-                                gpui_kit::component::tooltip::Tooltip::new(error.clone())
-                                    .build(window, cx)
-                            }
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.load_more(cx);
-                        })),
+            Some(
+                components::empty_state(
+                    palette,
+                    CadenceIcon::Playlist,
+                    "No playlist selected",
+                    None,
                 )
-            },
+                .into_any_element(),
+            )
+        } else if loaded && self.next_offset.is_none() {
+            Some(
+                components::empty_state(
+                    palette,
+                    CadenceIcon::Playlist,
+                    "This playlist is empty",
+                    Some("Add songs in Spotify and they will show up here.".into()),
+                )
+                .into_any_element(),
+            )
+        } else {
+            Some(components::list_skeleton(palette).into_any_element())
+        };
+        if let Some(content) = content {
+            let wash = cover_tint(&self.image_cache, artwork_url.as_deref(), window, cx)
+                .map(|colour| components::cover_wash(palette, colour, cx));
+            return components::page("playlist-page")
+                .relative()
+                .bg(rgb(palette.surface))
+                .text_color(rgb(palette.text))
+                .pt(DETAIL_HEADER_PADDING + tokens::TOOLBAR_HEIGHT)
+                .children(wash)
+                .child(self.header(cx))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .child(content)
+                        .children(self.retry_button(cx)),
+                )
+                .into_any_element();
+        }
+        let songs = self.track_list.read(cx).track_count();
+        let key = self
+            .selected
+            .as_ref()
+            .map(|playlist| playlist.source_id.clone())
+            .unwrap_or_default();
+        self.rows.sync(
+            &format!("playlist:{key}"),
+            songs + track_list::ROWS_BEFORE + track_list::ROWS_AFTER,
+            tokens::TRACK_ROW_HEIGHT.to_pixels(window.rem_size()),
+            window,
         );
-        let playback_tracks = tracks;
-
-        let wash = cover_tint(&self.image_cache, artwork_url.as_deref(), window, cx)
-            .map(|colour| components::cover_wash(palette, colour, cx));
-        components::page("playlist-page")
+        div()
+            .id("playlist-page")
             .relative()
+            .size_full()
+            .min_h_0()
             .bg(rgb(palette.surface))
             .text_color(rgb(palette.text))
-            .pt(DETAIL_HEADER_PADDING + tokens::TOOLBAR_HEIGHT)
-            .children(wash)
-            .child(
-                page_header()
-                    .child(detail_cover(
-                        palette,
-                        &self.image_cache,
-                        artwork_url.as_deref(),
-                        CadenceIcon::Playlist,
-                    ))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .items_start()
-                            .gap_2()
-                            .child(
-                                components::page_title(palette, name)
-                                    .w_full()
-                                    .text_ellipsis()
-                                    .line_clamp(2),
-                            )
-                            .child(components::page_detail(palette, detail))
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap_2()
-                                    .mt_2()
-                                    .child(
-                                        components::pill(palette, "playlist-play", "Play", true)
-                                            .test_support()
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.play(&playback_tracks, cx);
-                                            })),
-                                    )
-                                    .child(
-                                        components::icon_button(
-                                            palette,
-                                            "playlist-pin",
-                                            if pinned {
-                                                CadenceIcon::PinFilled
-                                            } else {
-                                                CadenceIcon::Pin
-                                            },
-                                        )
-                                        .bg(rgb(if pinned {
-                                            palette.selection
-                                        } else {
-                                            palette.control
-                                        }))
-                                        .on_click(
-                                            cx.listener(move |this, _, _, cx| {
-                                                if let Some(playlist) = this.selected.clone() {
-                                                    this.library.update(cx, |library, cx| {
-                                                        library.set_playlist_pinned(
-                                                            playlist, !pinned, cx,
-                                                        )
-                                                    });
-                                                }
-                                                cx.notify();
-                                            }),
-                                        ),
-                                    ),
-                            ),
-                    ),
-            )
-            .child(list)
+            .child(self.rows.view(cx, |page, index, window, cx| {
+                page.list_item(index, window, cx)
+            }))
+            .child(components::toolbar_scrim(
+                palette,
+                self.rows.scrolled(),
+                window,
+            ))
+            // Not part of the scrolling list, so it can always be reached.
+            .children(self.retry_button(cx).map(|retry| {
+                div()
+                    .absolute()
+                    .left_8()
+                    .bottom_4()
+                    .rounded_lg()
+                    .bg(rgb(palette.surface))
+                    .child(retry)
+            }))
+            .into_any_element()
     }
 }
 
@@ -2566,23 +2709,27 @@ impl Render for ArtistPage {
     }
 }
 
-impl Render for AlbumPage {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let name = self
-            .album
-            .as_ref()
-            .map(|album| album.name.clone())
-            .or_else(|| self.reference.as_ref().map(|album| album.name.clone()))
-            .unwrap_or_else(|| SharedString::new_static("Album"));
-        let artwork_url = self
-            .album
+impl AlbumPage {
+    fn artwork_url(&self) -> Option<String> {
+        self.album
             .as_ref()
             .and_then(|album| album.artwork_url.clone())
             .or_else(|| {
                 self.reference
                     .as_ref()
                     .and_then(|album| album.artwork_url.clone())
-            });
+            })
+    }
+
+    /// The cover, title and buttons the page opens with.
+    fn header(&self, cx: &mut Context<Self>) -> Div {
+        let name = self
+            .album
+            .as_ref()
+            .map(|album| album.name.clone())
+            .or_else(|| self.reference.as_ref().map(|album| album.name.clone()))
+            .unwrap_or_else(|| SharedString::new_static("Album"));
+        let artwork_url = self.artwork_url();
         let palette = appearance::Appearance::palette(cx);
         let mut detail = div()
             .flex()
@@ -2642,49 +2789,6 @@ impl Render for AlbumPage {
             detail = detail.child("Spotify album");
         }
         let tracks = self.tracks.clone();
-        let loaded = self.loaded;
-        let list = if let Some(error) = self.error.as_ref() {
-            components::empty_state(
-                palette,
-                CadenceIcon::MusicNote,
-                "Couldn’t open this album",
-                Some(error.to_string().into()),
-            )
-            .into_any_element()
-        } else if let Some(review) = self.review.as_ref().filter(|_| !tracks.is_empty()) {
-            review.clone().into_any_element()
-        } else if !tracks.is_empty() {
-            let source_id = self
-                .reference
-                .as_ref()
-                .and_then(|album| album.source_id.clone())
-                .expect("open only loads albums that have a source id");
-            let list_id = (ElementId::from("album-tracks"), source_id);
-            self.track_list
-                .update(cx, |list, cx| list.show(list_id, tracks.clone(), cx));
-            self.track_list.clone().into_any_element()
-        } else if loaded {
-            components::empty_state(
-                palette,
-                CadenceIcon::MusicNote,
-                "No playable songs",
-                Some("Spotify returned no songs for this album.".into()),
-            )
-            .into_any_element()
-        } else {
-            // The track list itself, with placeholder rows, so the header,
-            // columns and spacing are the real ones. The album's own track
-            // count when it is known, so nothing jumps when the tracks arrive.
-            let count = self
-                .album
-                .as_ref()
-                .and_then(|album| album.track_count)
-                .map_or(12, |count| count.clamp(1, 40) as usize);
-            self.track_list.update(cx, |list, cx| {
-                list.show_placeholder(ElementId::from("album-tracks-loading"), count, cx)
-            });
-            self.track_list.clone().into_any_element()
-        };
         let can_review = self.album.is_some() && !tracks.is_empty();
         let review_label: SharedString = match self.review.as_ref() {
             Some(review) => {
@@ -2697,89 +2801,208 @@ impl Render for AlbumPage {
         // Queueing goes after the current song, so it needs one.
         let can_queue = !tracks.is_empty() && self.player.read(cx).now_playing().is_some();
         let playback_tracks = tracks;
-
-        let wash = cover_tint(&self.image_cache, artwork_url.as_deref(), window, cx)
-            .map(|colour| components::cover_wash(palette, colour, cx));
-        components::page("album-page")
-            .relative()
-            .bg(rgb(palette.surface))
-            .text_color(rgb(palette.text))
-            .pt(DETAIL_HEADER_PADDING + tokens::TOOLBAR_HEIGHT)
-            .children(wash)
+        page_header()
+            .child(detail_cover(
+                palette,
+                &self.image_cache,
+                artwork_url.as_deref(),
+                CadenceIcon::MusicNote,
+            ))
             .child(
-                page_header()
-                    .child(detail_cover(
-                        palette,
-                        &self.image_cache,
-                        artwork_url.as_deref(),
-                        CadenceIcon::MusicNote,
-                    ))
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap_2()
+                    .child(
+                        components::page_title(palette, name)
+                            .font_weight(gpui_kit::FontWeight::BOLD),
+                    )
+                    .child(detail)
                     .child(
                         div()
                             .flex()
-                            .flex_col()
-                            .items_start()
+                            .flex_wrap()
+                            .items_center()
                             .gap_2()
                             .child(
-                                components::page_title(palette, name)
-                                    .font_weight(gpui_kit::FontWeight::BOLD),
-                            )
-                            .child(detail)
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(
-                                        components::pill(palette, "album-play", "Play", true)
-                                            .on_click({
-                                                let tracks = playback_tracks.clone();
-                                                cx.listener(move |this, _, _, cx| {
-                                                    this.play(&tracks, cx);
-                                                })
-                                            }),
-                                    )
-                                    .when(can_queue, |row| {
-                                        row.child(
-                                            components::pill(
-                                                palette,
-                                                "album-queue",
-                                                "Add to queue",
-                                                false,
-                                            )
-                                            .test_support()
-                                            .on_click(
-                                                cx.listener(move |this, _, _, cx| {
-                                                    this.queue(&playback_tracks, cx);
-                                                }),
-                                            ),
-                                        )
-                                    })
-                                    .when(can_review, |row| {
-                                        row.child(
-                                            components::pill(
-                                                palette,
-                                                "album-review",
-                                                review_label,
-                                                false,
-                                            )
-                                            .test_support()
-                                            .when(reviewing, |pill| {
-                                                pill.bg(rgb(palette.link))
-                                                    .text_color(rgb(palette.on_accent))
-                                            })
-                                            .on_click(
-                                                cx.listener(|this, _, window, cx| {
-                                                    this.toggle_review(window, cx);
-                                                }),
-                                            ),
-                                        )
+                                components::pill(palette, "album-play", "Play", true)
+                                    .test_support()
+                                    .on_click({
+                                        let tracks = playback_tracks.clone();
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.play(&tracks, cx);
+                                        })
                                     }),
-                            ),
+                            )
+                            .when(can_queue, |row| {
+                                row.child(
+                                    components::pill(palette, "album-queue", "Add to queue", false)
+                                        .test_support()
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.queue(&playback_tracks, cx);
+                                        })),
+                                )
+                            })
+                            .when(can_review, |row| {
+                                row.child(
+                                    components::pill(palette, "album-review", review_label, false)
+                                        .test_support()
+                                        .when(reviewing, |pill| {
+                                            pill.bg(rgb(palette.link))
+                                                .text_color(rgb(palette.on_accent))
+                                        })
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.toggle_review(window, cx);
+                                        })),
+                                )
+                            }),
                     ),
             )
-            .child(list)
+    }
+
+    /// One item of the scrolling page: the header, the column titles, a song,
+    /// or the space at the foot.
+    fn list_item(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let palette = appearance::Appearance::palette(cx);
+        let pad = Rems(2.).to_pixels(window.rem_size());
+        let songs = self.track_list.read(cx).track_count();
+        if index == 0 {
+            let wash = cover_tint(&self.image_cache, self.artwork_url().as_deref(), window, cx)
+                .map(|colour| components::cover_wash(palette, colour, cx));
+            return div()
+                .relative()
+                .w_full()
+                .px_8()
+                .pt(DETAIL_HEADER_PADDING + tokens::TOOLBAR_HEIGHT)
+                .children(wash)
+                .child(self.header(cx))
+                .into_any_element();
+        }
+        if index == 1 {
+            return div()
+                .w_full()
+                .pl(pad)
+                .pr(pad + px(16.))
+                .child(self.track_list.read(cx).column_titles(palette, window))
+                .into_any_element();
+        }
+        if index < track_list::ROWS_BEFORE + songs {
+            let compact = self.track_list.read(cx).is_compact(window);
+            let row = self.track_list.update(cx, |list, cx| {
+                list.row(index - track_list::ROWS_BEFORE, compact, window, cx)
+            });
+            return div()
+                .w_full()
+                .pl(pad)
+                .pr(pad + px(16.))
+                .child(row)
+                .into_any_element();
+        }
+        div().w_full().h(pad).into_any_element()
+    }
+}
+
+impl Render for AlbumPage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let artwork_url = self.artwork_url();
+        let palette = appearance::Appearance::palette(cx);
+        let tracks = self.tracks.clone();
+        let loaded = self.loaded;
+        // Songs, or their placeholders, scroll with the page. Anything else
+        // (a failure, no songs, a review) is short and sits under the header.
+        let content = if let Some(error) = self.error.as_ref() {
+            Some(
+                components::empty_state(
+                    palette,
+                    CadenceIcon::MusicNote,
+                    "Couldn’t open this album",
+                    Some(error.to_string().into()),
+                )
+                .into_any_element(),
+            )
+        } else if let Some(review) = self.review.as_ref().filter(|_| !tracks.is_empty()) {
+            Some(review.clone().into_any_element())
+        } else if !tracks.is_empty() {
+            let source_id = self
+                .reference
+                .as_ref()
+                .and_then(|album| album.source_id.clone())
+                .expect("open only loads albums that have a source id");
+            let list_id = (ElementId::from("album-tracks"), source_id);
+            self.track_list
+                .update(cx, |list, cx| list.show(list_id, tracks.clone(), cx));
+            None
+        } else if loaded {
+            Some(
+                components::empty_state(
+                    palette,
+                    CadenceIcon::MusicNote,
+                    "No playable songs",
+                    Some("Spotify returned no songs for this album.".into()),
+                )
+                .into_any_element(),
+            )
+        } else {
+            // Placeholder rows shaped like the real ones, so the header,
+            // columns and spacing are the real ones. The album's own track
+            // count when it is known, so nothing jumps when the tracks arrive.
+            let count = self
+                .album
+                .as_ref()
+                .and_then(|album| album.track_count)
+                .map_or(12, |count| count.clamp(1, 40) as usize);
+            self.track_list.update(cx, |list, cx| {
+                list.show_placeholder(ElementId::from("album-tracks-loading"), count, cx)
+            });
+            None
+        };
+        if let Some(content) = content {
+            let wash = cover_tint(&self.image_cache, artwork_url.as_deref(), window, cx)
+                .map(|colour| components::cover_wash(palette, colour, cx));
+            return components::page("album-page")
+                .relative()
+                .bg(rgb(palette.surface))
+                .text_color(rgb(palette.text))
+                .pt(DETAIL_HEADER_PADDING + tokens::TOOLBAR_HEIGHT)
+                .children(wash)
+                .child(self.header(cx))
+                .child(content)
+                .into_any_element();
+        }
+        let songs = self.track_list.read(cx).track_count();
+        let key = self
+            .reference
+            .as_ref()
+            .and_then(|album| album.source_id.clone())
+            .unwrap_or_default();
+        self.rows.sync(
+            &format!("album:{key}"),
+            songs + track_list::ROWS_BEFORE + track_list::ROWS_AFTER,
+            tokens::TRACK_ROW_HEIGHT.to_pixels(window.rem_size()),
+            window,
+        );
+        div()
+            .id("album-page")
+            .relative()
+            .size_full()
+            .min_h_0()
+            .bg(rgb(palette.surface))
+            .text_color(rgb(palette.text))
+            .child(self.rows.view(cx, |page, index, window, cx| {
+                page.list_item(index, window, cx)
+            }))
+            .child(components::toolbar_scrim(
+                palette,
+                self.rows.scrolled(),
+                window,
+            ))
+            .into_any_element()
     }
 }
 
@@ -2791,6 +3014,9 @@ fn cover_tint(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<u32> {
+    if !services::AppServices::preferences(cx).cover_gradient {
+        return None;
+    }
     let side =
         f32::from(tokens::ALBUM_ARTWORK.size.to_pixels(window.rem_size())) * window.scale_factor();
     cache.update(cx, |cache, cx| {

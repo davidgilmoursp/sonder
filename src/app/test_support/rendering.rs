@@ -19,6 +19,11 @@ enum Scene {
     Credits,
     CreatePlaylist,
     AlbumTint,
+    AlbumNoGradient,
+    AlbumNoStripes,
+    AlbumScrolled,
+    TrackMenuPlaylists,
+    SettingsVisual,
     AlbumLoading,
     AlbumReview,
     PlaylistTail,
@@ -103,6 +108,11 @@ fn scenes() -> Vec<(&'static str, Scene)> {
         ("credits", Scene::Credits),
         ("create-playlist", Scene::CreatePlaylist),
         ("album-tint", Scene::AlbumTint),
+        ("album-no-gradient", Scene::AlbumNoGradient),
+        ("album-no-stripes", Scene::AlbumNoStripes),
+        ("album-scrolled", Scene::AlbumScrolled),
+        ("track-menu-playlists", Scene::TrackMenuPlaylists),
+        ("settings-visual", Scene::SettingsVisual),
         ("album-loading", Scene::AlbumLoading),
         ("album-review", Scene::AlbumReview),
         ("playlist-tail", Scene::PlaylistTail),
@@ -328,7 +338,13 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
                 }
                 Scene::ArtistLoading => workspace.open_artist(model::ArtistRef { name: "Artist".into(), source_id: Some("loading".into()), spotify_uri: None }, Route::LikedSongs, cx),
                 Scene::AlbumLoading => workspace.open_album(model::AlbumRef { name: "Blue hours".into(), source_id: Some("blue-album".into()), ..Default::default() }, Route::LikedSongs, cx),
-                Scene::AlbumTint | Scene::AlbumReview => {
+                Scene::AlbumTint | Scene::AlbumReview | Scene::AlbumNoGradient | Scene::AlbumNoStripes | Scene::AlbumScrolled => {
+                    if matches!(scene, Scene::AlbumNoGradient) {
+                        services::AppServices::set_cover_gradient(false, cx);
+                    }
+                    if matches!(scene, Scene::AlbumNoStripes) {
+                        services::AppServices::set_striped_rows(false, cx);
+                    }
                     let url = "https://fixtures.invalid/blue-album.png";
                     let pixels = image::RgbaImage::from_pixel(64, 64, image::Rgba([210, 110, 70, 255]));
                     services::AppServices::image_cache(cx).update(cx, |cache, _| cache.seed_artist_fixture(url, Arc::new(gpui_kit::RenderImage::new([image::Frame::new(pixels)]))));
@@ -363,6 +379,12 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
                     partial.artists = vec![model::ArtistRef { name: "glaive".into(), source_id: Some("glaive-id".into()), spotify_uri: None }];
                     partial.album_ref = full.album_ref.clone();
                     workspace.library.update(cx, |library, cx| { library.handle_backend_event(BackendEvent::LibraryLoaded { generation: 0, liked_tracks: vec![full, partial], playlists: vec![] }, 0, cx); });
+                }
+                Scene::TrackMenuPlaylists => {
+                    let playlists = ["Late night drive", "Gym", "Sunday morning", "Road trip 2026"].iter().enumerate().map(|(index, name)| model::Playlist {
+                        provider: model::Provider::Spotify, source_id: format!("mine-{index}"), name: (*name).into(), owner: "You".into(), track_count: 12 + index as u32, artwork_url: None,
+                    }).collect();
+                    workspace.library.update(cx, |library, cx| { library.handle_backend_event(BackendEvent::LibraryLoaded { generation: 0, liked_tracks: (0..4).map(track).collect(), playlists }, 0, cx); });
                 }
                 Scene::PlaylistsLoading => {
                     workspace.library.update(cx, |library, cx| library.clear(cx));
@@ -534,7 +556,8 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
                 | Scene::SettingsCache
                 | Scene::SettingsVoice
                 | Scene::SettingsAudio
-                | Scene::SettingsAudioShaped => {
+                | Scene::SettingsAudioShaped
+                | Scene::SettingsVisual => {
                     workspace.open_settings(cx);
                     if matches!(scene, Scene::SettingsAudioShaped) {
                         services::AppServices::apply_equalizer(
@@ -929,6 +952,59 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
         Scene::CreatePlaylist => {
             cx.update_window(handle.into(), |_, window, cx| {
                 window.click("sidebar-create-playlist", cx)
+            })
+            .unwrap();
+            settle(&mut cx, handle.into());
+        }
+        Scene::AlbumScrolled => {
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.dispatch_event(
+                    gpui_kit::ScrollWheelEvent {
+                        position: window.find(("spotify-track", 3usize)).bounds().center(),
+                        delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-420.))),
+                        ..Default::default()
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+            })
+            .unwrap();
+            settle(&mut cx, handle.into());
+        }
+        Scene::SettingsVisual => {
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.dispatch_event(
+                    gpui_kit::ScrollWheelEvent {
+                        position: window.find("settings-page").bounds().center(),
+                        delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-300.))),
+                        ..Default::default()
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+            })
+            .unwrap();
+            settle(&mut cx, handle.into());
+        }
+        Scene::TrackMenuPlaylists => {
+            cx.update_window(handle.into(), |_, window, cx| {
+                let position = window.find(("spotify-track", 1usize)).bounds().center();
+                window.dispatch_event(
+                    MouseDownEvent {
+                        button: MouseButton::Right,
+                        position,
+                        modifiers: Default::default(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+            })
+            .unwrap();
+            settle(&mut cx, handle.into());
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.hover(("track-menu-playlist", 1usize), cx)
             })
             .unwrap();
             settle(&mut cx, handle.into());
@@ -1462,6 +1538,59 @@ pub(crate) fn run() {
             let image = capture(scene, ThemePreference::Dark, width);
             let repeated = capture(scene, ThemePreference::Dark, width);
             assert!(compare(name, &image, &repeated, &previews));
+            save_artifact(&image, &previews.join(format!("{name}.png")));
+        }
+        return;
+    }
+    if std::env::args().any(|argument| argument == "--page-scroll-preview") {
+        let previews = artifacts.with_file_name("page-scroll-previews");
+        std::fs::create_dir_all(&previews).unwrap();
+        for (name, scene, width, theme) in [
+            ("album-dark", Scene::AlbumTint, 1280., ThemePreference::Dark),
+            (
+                "album-light",
+                Scene::AlbumTint,
+                1280.,
+                ThemePreference::Light,
+            ),
+            (
+                "album-no-gradient",
+                Scene::AlbumNoGradient,
+                1280.,
+                ThemePreference::Dark,
+            ),
+            (
+                "album-no-stripes",
+                Scene::AlbumNoStripes,
+                1280.,
+                ThemePreference::Dark,
+            ),
+            (
+                "album-scrolled",
+                Scene::AlbumScrolled,
+                1280.,
+                ThemePreference::Dark,
+            ),
+            (
+                "playlist",
+                Scene::PlaylistTracks,
+                1280.,
+                ThemePreference::Dark,
+            ),
+            (
+                "menu",
+                Scene::TrackMenuPlaylists,
+                1280.,
+                ThemePreference::Dark,
+            ),
+            (
+                "settings",
+                Scene::SettingsVisual,
+                1280.,
+                ThemePreference::Dark,
+            ),
+        ] {
+            let image = capture(scene, theme, width);
             save_artifact(&image, &previews.join(format!("{name}.png")));
         }
         return;

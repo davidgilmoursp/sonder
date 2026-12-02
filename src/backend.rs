@@ -486,6 +486,12 @@ pub enum BackendCommand {
         name: String,
         respond: Reply<Playlist>,
     },
+    /// Adds one song to the end of one of the listener's playlists.
+    AddToPlaylist {
+        playlist_id: String,
+        track_id: String,
+        respond: Reply<()>,
+    },
     Resume,
     Pause,
     /// Connects playback again with the saved sign-in.
@@ -1718,6 +1724,25 @@ impl Worker {
                         CATALOG_TIMEOUT_SECONDS,
                         "Spotify playlist creation",
                         spotify.create_playlist(&name),
+                    )
+                    .await;
+                    let _ = respond.send(result);
+                });
+                Ok(())
+            }
+            BackendCommand::AddToPlaylist {
+                playlist_id,
+                track_id,
+                respond,
+            } => {
+                let spotify = self.spotify.clone();
+                // A write, like creating one: it finishes even if the page
+                // moves on, so the song is never added twice by a retry.
+                tokio::spawn(async move {
+                    let result = run_with_timeout(
+                        CATALOG_TIMEOUT_SECONDS,
+                        "Adding to the Spotify playlist",
+                        spotify.add_to_playlist(&playlist_id, &track_id),
                     )
                     .await;
                     let _ = respond.send(result);

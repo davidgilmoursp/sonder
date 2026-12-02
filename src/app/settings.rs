@@ -12,6 +12,8 @@ pub(super) enum SettingsEvent {
     SetAutoplay(bool),
     SetNormaliseVolume(bool),
     SetKeepInTray(bool),
+    SetCoverGradient(bool),
+    SetStripedRows(bool),
     SetStreamingQuality(StreamingQuality),
     SetPlayer(crate::playback::Engine),
     SetLaunchAtLogin(bool),
@@ -69,6 +71,8 @@ pub(super) struct Settings {
     autoplay_focus: FocusHandle,
     normalise_focus: FocusHandle,
     tray_focus: FocusHandle,
+    gradient_focus: FocusHandle,
+    stripes_focus: FocusHandle,
     startup_focus: FocusHandle,
     automatic_updates_focus: FocusHandle,
     automatic_install_focus: FocusHandle,
@@ -184,6 +188,8 @@ impl Settings {
             autoplay_focus: cx.focus_handle(),
             normalise_focus: cx.focus_handle(),
             tray_focus: cx.focus_handle(),
+            gradient_focus: cx.focus_handle(),
+            stripes_focus: cx.focus_handle(),
             startup_focus: cx.focus_handle(),
             automatic_updates_focus: cx.focus_handle(),
             automatic_install_focus: cx.focus_handle(),
@@ -872,6 +878,8 @@ impl Settings {
         let autoplay = preferences.autoplay;
         let normalise_volume = preferences.normalise_volume;
         let keep_in_tray = preferences.keep_in_tray;
+        let cover_gradient = preferences.cover_gradient;
+        let striped_rows = preferences.striped_rows;
         let launch_at_login = preferences.launch_at_login;
         let streaming_quality = preferences.streaming_quality;
         let player = preferences.player;
@@ -953,6 +961,62 @@ impl Settings {
                                         .on_click(move |_, window, cx| appearance::Appearance::set_selection_color(color, window, cx))
                                 })
                             ))
+                    )
+                    .child(
+                        div()
+                            .mt_5()
+                            .rounded_2xl()
+                            .border_1()
+                            .border_color(rgb(palette.border))
+                            .bg(rgb(palette.surface_raised))
+                            .p_5()
+                            .child(Self::playback_setting_row(
+                                palette,
+                                "Cover gradient",
+                                "Tint the top of album and playlist pages with the colour of the cover.",
+                                components::focus_ring_around(
+                                    palette,
+                                    &self.gradient_focus,
+                                    window,
+                                    cx,
+                                    Switch::new("settings-cover-gradient")
+                                        .cursor_pointer()
+                                        .focus_ring(false)
+                                        .checked(cover_gradient)
+                                        .on_click(cx.listener(|_, checked: &bool, _, cx| {
+                                            cx.emit(SettingsEvent::SetCoverGradient(*checked));
+                                        })),
+                                ),
+                            ))
+                            .child(
+                                div()
+                                    .mt_5()
+                                    .pt_5()
+                                    .border_t_1()
+                                    .border_color(rgb(palette.border))
+                                    .child(Self::playback_setting_row(
+                                        palette,
+                                        "Striped song lists",
+                                        "Shade every other song so rows are easier to follow.",
+                                        components::focus_ring_around(
+                                            palette,
+                                            &self.stripes_focus,
+                                            window,
+                                            cx,
+                                            Switch::new("settings-striped-rows")
+                                                .cursor_pointer()
+                                                .focus_ring(false)
+                                                .checked(striped_rows)
+                                                .on_click(cx.listener(
+                                                    |_, checked: &bool, _, cx| {
+                                                        cx.emit(SettingsEvent::SetStripedRows(
+                                                            *checked,
+                                                        ));
+                                                    },
+                                                )),
+                                        ),
+                                    )),
+                            ),
                     )
                     .child(
                         div()

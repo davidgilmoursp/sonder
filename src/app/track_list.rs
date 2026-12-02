@@ -10,8 +10,6 @@ use page::PageEvent;
 /// dismisses it. Dismissal that no click drives -- a keyboard route change, a
 /// scroll outside the table -- is the workspace's to trigger, via
 /// `close_menu`, because the menu outlives the page going off screen.
-pub(super) struct LoadMoreTracks(pub Range<usize>);
-
 pub(super) struct TrackList {
     /// Set by `show`, which always runs before the list is first painted.
     id: Option<ElementId>,
@@ -27,11 +25,12 @@ pub(super) struct TrackList {
     queue_mode: bool,
     hide_header: bool,
     playlist_context: Option<(model::Playlist, Option<u32>)>,
-    last_viewport: Option<Range<usize>>,
     scroll: gpui_kit::UniformListScrollHandle,
     hover: components::HoverHighlight,
     menu_position: Option<gpui_kit::Point<Pixels>>,
     menu_generation: u64,
+    /// Whether the "Add to playlist" list is out beside the open menu.
+    submenu_open: bool,
     /// Album already on screen, whose "Go to album" entry would go nowhere.
     current_album_id: Option<String>,
     library: Entity<library::Library>,
@@ -41,7 +40,6 @@ pub(super) struct TrackList {
 }
 
 impl EventEmitter<PageEvent> for TrackList {}
-impl EventEmitter<LoadMoreTracks> for TrackList {}
 
 impl TrackList {
     pub(super) fn new(cx: &mut Context<Self>) -> Self {
@@ -60,11 +58,11 @@ impl TrackList {
             queue_mode: false,
             hide_header: false,
             playlist_context: None,
-            last_viewport: None,
             scroll: gpui_kit::UniformListScrollHandle::new(),
             hover: components::HoverHighlight::default(),
             menu_position: None,
             menu_generation: 0,
+            submenu_open: false,
             current_album_id: None,
             library,
             player: services::AppServices::player(cx),
@@ -90,19 +88,6 @@ impl TrackList {
         self
     }
 
-    pub(super) fn scroll_handle(&self) -> gpui_kit::UniformListScrollHandle {
-        self.scroll.clone()
-    }
-
-    pub(super) fn restore_scroll(
-        &mut self,
-        scroll: gpui_kit::UniformListScrollHandle,
-        cx: &mut Context<Self>,
-    ) {
-        self.scroll = scroll;
-        cx.notify();
-    }
-
     /// Shows `tracks` under `id`, which pages vary per playlist or album so
     /// that opening a different one starts back at the top of the list.
     ///
@@ -126,7 +111,6 @@ impl TrackList {
         self.playlist_tracks = None;
         self.placeholder_rows = 0;
         self.tracks = tracks;
-        self.last_viewport = None;
         self.menu_open = None;
         cx.notify();
     }
@@ -150,7 +134,6 @@ impl TrackList {
         self.playlist_tracks = None;
         self.tracks = Arc::default();
         self.placeholder_rows = count;
-        self.last_viewport = None;
         self.menu_open = None;
         cx.notify();
     }
@@ -182,9 +165,22 @@ impl TrackList {
         self.placeholder_rows = 0;
         self.playlist_tracks = Some(tracks);
         self.shown_playlist_len = len;
-        self.last_viewport = None;
         self.menu_open = None;
         cx.notify();
+    }
+
+    /// Whether rows use the narrow layout, which drops the album column.
+    pub(super) fn is_compact(&self, window: &Window) -> bool {
+        self.queue_mode || is_compact_content_layout(window)
+    }
+
+    /// The titles above the rows, for pages that scroll the list with
+    /// everything else.
+    pub(super) fn column_titles(&self, palette: CadencePalette, window: &Window) -> AnyElement {
+        if self.hide_header {
+            return div().into_any_element();
+        }
+        track_row::track_list_header(palette, self.is_compact(window)).into_any_element()
     }
 
     pub(super) fn clear(&mut self, cx: &mut Context<Self>) {
@@ -198,7 +194,7 @@ impl TrackList {
         cx.notify();
     }
 
-    fn track_count(&self) -> usize {
+    pub(super) fn track_count(&self) -> usize {
         self.playlist_tracks
             .as_ref()
             .map_or(self.tracks.len().max(self.placeholder_rows), |tracks| {
@@ -219,12 +215,19 @@ impl TrackList {
     }
 
     pub(super) fn close_menu(&mut self, cx: &mut Context<Self>) {
+        self.submenu_open = false;
         if self.menu_open.take().is_some() {
             cx.notify();
         }
     }
 
-    fn row(&mut self, index: usize, compact: bool, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn row(
+        &mut self,
+        index: usize,
+        compact: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let track = if let Some(tracks) = &self.playlist_tracks {
             tracks.borrow().get(index).cloned()
         } else {
@@ -264,7 +267,7 @@ impl TrackList {
             .as_ref()
             .is_some_and(|(id, row)| id.as_ref() == track.source_id && *row == index);
         let menu = menu_open
-            .then(|| self.action_menu(&track, index, is_current_track, cx))
+            .then(|| self.action_menu(&track, index, is_current_track, window, cx))
             .map(IntoElement::into_any_element);
         // Share one small identity across callbacks, rather than a full Track.
         // Input from a stale frame must never act on a different replacement row.
@@ -287,8 +290,12 @@ impl TrackList {
             )
         });
         let like_track = track.clone();
+        let striped = !self.queue_mode
+            && index % 2 == 1
+            && services::AppServices::preferences(cx).striped_rows;
         track_row::TrackRow::new(index, track, palette, self.image_cache.clone())
             .compact(compact)
+            .striped(striped)
             .when_some(like, |row, (liked, busy)| {
                 row.like(
                     liked,
@@ -333,6 +340,7 @@ impl TrackList {
                 self.menu_position,
                 cx.listener(move |this, event: &gpui_kit::MouseDownEvent, _, cx| {
                     this.menu_generation = this.menu_generation.wrapping_add(1);
+                    this.submenu_open = false;
                     this.menu_open = Some((menu_source_id.clone(), index));
                     this.menu_position = Some(event.position);
                     cx.notify();
@@ -428,11 +436,136 @@ impl TrackList {
         }
     }
 
+    /// "Add to playlist", with the listener's own playlists out to the side. It
+    /// opens on hover or click, and turns away from a window edge that would
+    /// cut it off.
+    fn add_to_playlist_entry(
+        &self,
+        track: &model::Track,
+        index: usize,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let palette = appearance::Appearance::palette(cx);
+        let me = services::AppServices::session(cx)
+            .read(cx)
+            .profile()
+            .map(|profile| profile.display_name.clone());
+        // Spotify only lets people add to what they made.
+        let targets = self
+            .library
+            .read(cx)
+            .playlists()
+            .iter()
+            .filter(|playlist| {
+                playlist.provider == model::Provider::Spotify
+                    && me
+                        .as_ref()
+                        .is_none_or(|me| playlist.owner == *me || playlist.owner == "You")
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        let id = ("track-menu-playlist", index);
+        if targets.is_empty() {
+            return components::disabled_text_menu_item(palette, id, "Add to playlist")
+                .test_support()
+                .into_any_element();
+        }
+        let rem = window.rem_size();
+        let viewport = window.viewport_size();
+        let width = Rems(15.5).to_pixels(rem);
+        let height = Rems(20.).to_pixels(rem);
+        let (flip_left, flip_up) = self.menu_position.map_or((true, false), |position| {
+            (
+                position.x + width * 2. + Rems(1.).to_pixels(rem) > viewport.width,
+                position.y + height + Rems(8.).to_pixels(rem) > viewport.height,
+            )
+        });
+        let entry = components::text_menu_item(palette, id, "Add to playlist")
+            .test_support()
+            .child(div().flex_1())
+            .child(components::icon(
+                CadenceIcon::ChevronRight,
+                tokens::MENU_ICON,
+                palette.text_muted,
+            ))
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                if *hovered && !this.submenu_open {
+                    this.submenu_open = true;
+                    cx.notify();
+                }
+            }))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.submenu_open = true;
+                cx.notify();
+            }));
+        let flyout = self.submenu_open.then(|| {
+            components::solid_menu_surface(palette)
+                .id(("track-menu-playlists", index))
+                .test_support()
+                .absolute()
+                .when(flip_left, |flyout| flyout.right(relative(1.)).mr_1())
+                .when(!flip_left, |flyout| flyout.left(relative(1.)).ml_1())
+                .when(flip_up, |flyout| flyout.bottom(px(-6.)))
+                .when(!flip_up, |flyout| flyout.top(px(-6.)))
+                .max_h(Rems(20.))
+                .overflow_y_scroll()
+                .children(targets.into_iter().enumerate().map(|(position, playlist)| {
+                    let chosen = playlist.clone();
+                    let track = track.clone();
+                    components::button(palette, ("track-menu-playlist-item", position))
+                        .test_support()
+                        .w_full()
+                        .h(Rems(2.75))
+                        .flex_none()
+                        .px_2()
+                        .justify_start()
+                        .gap_2p5()
+                        .rounded_lg()
+                        .hover(|style| style.bg(rgb(palette.control_hover)))
+                        .child(components::artwork(
+                            palette,
+                            &self.image_cache,
+                            playlist.artwork_url.as_deref(),
+                            tokens::ArtworkSize {
+                                size: Rems(1.75),
+                                radius: Rems(0.25),
+                            },
+                            CadenceIcon::Playlist,
+                        ))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(tokens::BODY_TEXT)
+                                .child(playlist.name.clone()),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.menu_open = None;
+                            this.submenu_open = false;
+                            cx.emit(PageEvent::AddToPlaylist {
+                                playlist: chosen.clone(),
+                                track: track.clone(),
+                            });
+                            cx.notify();
+                        }))
+                }))
+        });
+        div()
+            .relative()
+            .w_full()
+            .child(entry)
+            .children(flyout)
+            .into_any_element()
+    }
+
     fn action_menu(
         &self,
         track: &model::Track,
         index: usize,
         is_current_track: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let palette = appearance::Appearance::palette(cx);
@@ -470,6 +603,9 @@ impl TrackList {
                 .border_t_1()
                 .border_color(rgb(palette.border))
         };
+
+        let add_to_playlist =
+            (!local).then(|| self.add_to_playlist_entry(track, index, window, cx));
 
         let menu = components::solid_menu_surface(palette)
             .w(Rems(15.5))
@@ -528,44 +664,48 @@ impl TrackList {
             .child(
                 if is_current_track {
                     components::disabled_text_menu_item(palette, play_id, "Play now")
+                        .closes_submenu(cx)
                 } else {
-                    components::text_menu_item(palette, play_id, "Play now").on_click(cx.listener(
-                        move |this, _, _, cx| {
+                    components::text_menu_item(palette, play_id, "Play now")
+                        .closes_submenu(cx)
+                        .on_click(cx.listener(move |this, _, _, cx| {
                             this.menu_open = None;
                             this.play_from(index, cx);
-                        },
-                    ))
+                        }))
                 }
                 .test_support(),
             )
             .child(
                 if has_playback_context {
-                    components::text_menu_item(palette, next_id, "Play next").on_click(cx.listener(
-                        move |this, _, _, cx| {
+                    components::text_menu_item(palette, next_id, "Play next")
+                        .closes_submenu(cx)
+                        .on_click(cx.listener(move |this, _, _, cx| {
                             this.menu_open = None;
                             this.player
                                 .update(cx, |player, cx| player.play_next(next_track.clone(), cx));
                             cx.notify();
-                        },
-                    ))
+                        }))
                 } else {
                     components::disabled_text_menu_item(palette, next_id, "Play next")
+                        .closes_submenu(cx)
                 }
                 .test_support(),
             )
             .child(if has_playback_context {
-                components::text_menu_item(palette, queue_id, "Add to queue").on_click(cx.listener(
-                    move |this, _, _, cx| {
+                components::text_menu_item(palette, queue_id, "Add to queue")
+                    .closes_submenu(cx)
+                    .on_click(cx.listener(move |this, _, _, cx| {
                         this.menu_open = None;
                         this.player.update(cx, |player, cx| {
                             player.append_to_queue(queue_track.clone(), cx)
                         });
                         cx.notify();
-                    },
-                ))
+                    }))
             } else {
                 components::disabled_text_menu_item(palette, queue_id, "Add to queue")
+                    .closes_submenu(cx)
             })
+            .children(add_to_playlist)
             .when(!local, |menu| {
                 menu.child(
                     components::text_menu_item(
@@ -573,6 +713,7 @@ impl TrackList {
                         ("track-menu-radio", index),
                         "Start track radio",
                     )
+                    .closes_submenu(cx)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.menu_open = None;
                         cx.emit(PageEvent::StartRadio(radio_track.clone()));
@@ -583,6 +724,7 @@ impl TrackList {
             .when(has_credits, |menu| {
                 menu.child(
                     components::text_menu_item(palette, ("track-menu-credits", index), "Credits")
+                        .closes_submenu(cx)
                         .test_support()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.menu_open = None;
@@ -601,6 +743,7 @@ impl TrackList {
                         ("track-menu-reveal", index),
                         SHOW_IN_FOLDER,
                     )
+                    .closes_submenu(cx)
                     .test_support()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.menu_open = None;
@@ -610,6 +753,7 @@ impl TrackList {
                 )
                 .child(
                     components::text_menu_item(palette, ("track-menu-delete", index), MOVE_TO_BIN)
+                        .closes_submenu(cx)
                         .test_support()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.menu_open = None;
@@ -626,11 +770,14 @@ impl TrackList {
                     "Add to Liked Songs"
                 };
                 if spotify_like_busy {
-                    menu.child(components::disabled_text_menu_item(
-                        palette,
-                        ("track-menu-spotify-like", index),
-                        label,
-                    ))
+                    menu.child(
+                        components::disabled_text_menu_item(
+                            palette,
+                            ("track-menu-spotify-like", index),
+                            label,
+                        )
+                        .closes_submenu(cx),
+                    )
                 } else {
                     menu.child(
                         components::text_menu_item(
@@ -638,6 +785,7 @@ impl TrackList {
                             ("track-menu-spotify-like", index),
                             label,
                         )
+                        .closes_submenu(cx)
                         .test_support()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.menu_open = None;
@@ -657,6 +805,7 @@ impl TrackList {
                         ("track-menu-artist", index),
                         "Go to artist",
                     )
+                    .closes_submenu(cx)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.menu_open = None;
                         cx.emit(PageEvent::OpenArtist(artist.clone()));
@@ -666,6 +815,7 @@ impl TrackList {
             .when_some(album, |menu, album| {
                 menu.child(
                     components::text_menu_item(palette, ("track-menu-album", index), "Go to album")
+                        .closes_submenu(cx)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.menu_open = None;
                             cx.emit(PageEvent::OpenAlbum(album.clone()));
@@ -679,6 +829,7 @@ impl TrackList {
                         ("track-menu-copy-link", index),
                         "Copy Spotify link",
                     )
+                    .closes_submenu(cx)
                     .test_support()
                     .on_click(cx.listener({
                         let url = track_url.clone();
@@ -695,6 +846,7 @@ impl TrackList {
                         ("track-menu-spotify", index),
                         "Open track in Spotify",
                     )
+                    .closes_submenu(cx)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.menu_open = None;
                         cx.open_url(&track_url);
@@ -717,6 +869,23 @@ impl TrackList {
     }
 }
 
+/// Pulls the "Add to playlist" list back in when the pointer moves on to any
+/// other entry of the menu.
+trait ClosesSubmenu {
+    fn closes_submenu(self, cx: &mut Context<TrackList>) -> Self;
+}
+
+impl ClosesSubmenu for Stateful<Div> {
+    fn closes_submenu(self, cx: &mut Context<TrackList>) -> Self {
+        self.on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+            if *hovered && this.submenu_open {
+                this.submenu_open = false;
+                cx.notify();
+            }
+        }))
+    }
+}
+
 /// Moves a local track's file to the system's bin.
 #[cfg(target_os = "macos")]
 const MOVE_TO_BIN: &str = "Move to Trash";
@@ -735,7 +904,7 @@ impl Render for TrackList {
         let compact = self.queue_mode || is_compact_content_layout(window);
         if self.inline_rows {
             let rows = (0..self.track_count())
-                .map(|index| self.row(index, compact, cx))
+                .map(|index| self.row(index, compact, window, cx))
                 .collect::<Vec<_>>();
             return div()
                 .id("track-list")
@@ -753,13 +922,6 @@ impl Render for TrackList {
             .flex_col()
             .overflow_hidden()
             .relative()
-            .when(!self.hide_header, |list| {
-                list.child(
-                    div()
-                        .pr(px(16.))
-                        .child(track_row::track_list_header(palette, compact)),
-                )
-            })
             .child(
                 div()
                     .id("track-scroll-viewport")
@@ -775,11 +937,11 @@ impl Render for TrackList {
                                 .clone()
                                 .expect("show sets the id before first paint"),
                             self.track_count(),
-                            cx.processor(move |this, range: Range<usize>, _, cx| {
+                            cx.processor(move |this, range: Range<usize>, window, cx| {
                                 range
                                     .map(|index| {
                                         if index < this.track_count() {
-                                            this.row(index, compact, cx)
+                                            this.row(index, compact, window, cx)
                                         } else {
                                             div()
                                                 .h_16()
@@ -791,11 +953,6 @@ impl Render for TrackList {
                                     .collect()
                             }),
                         )
-                        .when(self.playlist_tracks.is_some(), |list| {
-                            list.with_decoration(PlaylistViewport {
-                                list: cx.entity().downgrade(),
-                            })
-                        })
                         .track_scroll(&self.scroll)
                         .flex_1()
                         .min_h_0()
@@ -805,73 +962,160 @@ impl Render for TrackList {
                         gpui_kit::base::Scrollbar::vertical(&self.scroll)
                             .viewport_from_layout()
                             .mode(gpui_kit::base::ScrollbarMode::Always),
-                    )
-                    // Rows melt into the page at the edges they scroll under,
-                    // instead of being sliced off flat. At rest the first row
-                    // stays clear, and a list that fits has nothing to fade.
-                    .when(!self.queue_mode, |viewport| {
-                        let state = self.scroll.0.borrow();
-                        let scrolled = state.base_handle.offset().y < px(-1.);
-                        let more_below = state.base_handle.max_offset().y > px(0.)
-                            && state.base_handle.offset().y > -state.base_handle.max_offset().y;
-                        drop(state);
-                        viewport
-                            .when(scrolled, |v| v.child(list_edge_fade(palette, true)))
-                            .when(more_below, |v| v.child(list_edge_fade(palette, false)))
-                    }),
+                    ),
             )
     }
 }
 
-/// How far a list's rows fade out at an edge they scroll under.
-const LIST_EDGE_FADE: Pixels = px(32.);
-
-/// A strip over the top or bottom of the rows, from the page colour to clear.
-/// It leaves the scrollbar's column alone and lets clicks through.
-fn list_edge_fade(palette: CadencePalette, top: bool) -> Div {
-    let page = rgb(palette.surface);
-    let (from, to) = if top {
-        (page, page.opacity(0.))
-    } else {
-        (page.opacity(0.), page)
-    };
-    div()
-        .absolute()
-        .left_0()
-        .right(px(16.))
-        .h(LIST_EDGE_FADE)
-        .map(|fade| if top { fade.top_0() } else { fade.bottom_0() })
-        .bg(gpui_kit::linear_gradient(
-            180.,
-            gpui_kit::linear_color_stop(from, 0.),
-            gpui_kit::linear_color_stop(to, 1.),
-        ))
+/// The scroll state of a page whose song list scrolls with the page, not in a
+/// box of its own. The page is one virtualized list: its header, the column
+/// titles, one item per song, then a footer.
+pub(super) struct PageRows {
+    pub(super) state: gpui_kit::ListState,
+    /// What the items stand for. A new key starts the page back at the top.
+    key: Option<String>,
+    /// Where to start when the key next changes, for a page coming back.
+    restore: Option<gpui_kit::ListOffset>,
+    /// How tall a song row is, for working out how many the page shows.
+    row_height: Pixels,
+    /// The list width the unmeasured items were given a height guess for. The
+    /// list forgets its guesses when its width changes, so this lets them be
+    /// made again.
+    guessed_at: Pixels,
 }
 
-// GPUI invokes the row renderer while measuring row zero as well as while
-// drawing the viewport. Observe the actual visible range here, so measurement
-// cannot reset the debounce or accidentally fetch page zero on a distant jump.
-struct PlaylistViewport {
-    list: gpui_kit::WeakEntity<TrackList>,
-}
-impl gpui_kit::UniformListDecoration for PlaylistViewport {
-    fn compute(
-        &self,
-        range: Range<usize>,
-        _: Bounds<Pixels>,
-        _: gpui_kit::Point<Pixels>,
-        _: Pixels,
-        _: usize,
-        _: &mut Window,
-        cx: &mut App,
-    ) -> AnyElement {
-        let _ = self.list.update(cx, |list, cx| {
-            if list.last_viewport.as_ref() != Some(&range) {
-                list.last_viewport = Some(range.clone());
-                cx.emit(LoadMoreTracks(range));
+/// Items before the first song: the header and the column titles.
+pub(super) const ROWS_BEFORE: usize = 2;
+/// Items after the last song: the footer.
+pub(super) const ROWS_AFTER: usize = 1;
+
+impl PageRows {
+    pub(super) fn new<P: 'static>(
+        cx: &mut Context<P>,
+        on_scroll: impl Fn(&mut P, &mut Context<P>) + 'static,
+    ) -> Self {
+        let state = gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, px(256.));
+        let on_scroll = Rc::new(on_scroll);
+        state.set_scroll_handler({
+            let page = cx.weak_entity();
+            move |_, _, cx| {
+                let page = page.clone();
+                let on_scroll = on_scroll.clone();
+                // Wait for the list to let go of its own borrow. The range the
+                // event carries is from before the scroll, so it is not used.
+                cx.defer(move |cx| {
+                    let _ = page.update(cx, |page, cx| {
+                        on_scroll(page, cx);
+                        cx.notify();
+                    });
+                });
             }
         });
-        div().into_any_element()
+        Self {
+            state,
+            key: None,
+            restore: None,
+            row_height: px(64.),
+            guessed_at: px(0.),
+        }
+    }
+
+    /// Makes the list `count` items long for `key`, keeping the scroll
+    /// position while the same thing is shown and starting at the top for
+    /// something new.
+    pub(super) fn sync(
+        &mut self,
+        key: &str,
+        count: usize,
+        row_height: Pixels,
+        window: &mut Window,
+    ) {
+        self.row_height = row_height;
+        if self.key.as_deref() != Some(key) {
+            self.key = Some(key.to_owned());
+            self.state.reset(count);
+            self.guessed_at = px(0.);
+            if let Some(offset) = self.restore.take() {
+                self.state.scroll_to(offset);
+            }
+        } else {
+            let have = self.state.item_count();
+            if count > have {
+                self.state.splice(have..have, count - have);
+                self.guessed_at = px(0.);
+            } else if count < have {
+                self.state.splice(count..have, 0);
+            }
+        }
+        // Until songs are measured, the list needs a guess at how tall they
+        // are, or a long playlist would claim to be short and could not be
+        // scrolled to its end. The width is only known after the first paint.
+        let width = self.state.viewport_bounds().size.width;
+        if width > px(0.) {
+            if width != self.guessed_at {
+                let _ = self.state.clone().with_uniform_item_height(row_height);
+                self.guessed_at = width;
+            }
+        } else {
+            let view = window.current_view();
+            window.on_next_frame(move |_, cx| cx.notify(view));
+        }
+    }
+
+    /// Where the page is scrolled to, to come back to later.
+    pub(super) fn offset(&self) -> gpui_kit::ListOffset {
+        self.state.logical_scroll_top()
+    }
+
+    /// Comes back to `offset` the next time the page is shown.
+    pub(super) fn restore(&mut self, offset: gpui_kit::ListOffset) {
+        self.key = None;
+        self.restore = Some(offset);
+    }
+
+    /// How far the page has scrolled, for things that appear once it has.
+    pub(super) fn scrolled(&self) -> Pixels {
+        let top = self.state.logical_scroll_top();
+        if top.item_ix > 0 {
+            px(10_000.)
+        } else {
+            top.offset_in_item
+        }
+    }
+
+    /// The songs the page shows, a few more than fit when the header is still
+    /// in view. Read from the scroll position, which is where the page is now.
+    pub(super) fn songs_shown(&self) -> Range<usize> {
+        let top = self.state.logical_scroll_top();
+        let height = self.state.viewport_bounds().size.height;
+        let rows = ((height + top.offset_in_item) / self.row_height).ceil() as usize + 1;
+        top.item_ix.saturating_sub(ROWS_BEFORE)..(top.item_ix + rows).saturating_sub(ROWS_BEFORE)
+    }
+
+    /// The scrolling list, with its scrollbar in the column on the right.
+    pub(super) fn view<P: 'static>(
+        &self,
+        cx: &mut Context<P>,
+        item: impl Fn(&mut P, usize, &mut Window, &mut Context<P>) -> AnyElement + 'static,
+    ) -> impl IntoElement {
+        div()
+            .id("track-scroll-viewport")
+            .test_support()
+            .relative()
+            .size_full()
+            .min_h_0()
+            .child(
+                gpui_kit::list(
+                    self.state.clone(),
+                    cx.processor(move |page, index, window, cx| item(page, index, window, cx)),
+                )
+                .size_full(),
+            )
+            .child(
+                gpui_kit::base::Scrollbar::vertical(&self.state)
+                    .viewport_from_layout()
+                    .mode(gpui_kit::base::ScrollbarMode::Always),
+            )
     }
 }
 

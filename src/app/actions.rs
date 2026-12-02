@@ -426,6 +426,44 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Adds a song to one of the listener's playlists and says how it went in
+    /// the notice banner, which is where a failure can be read and dismissed.
+    fn add_to_playlist(
+        &mut self,
+        playlist: model::Playlist,
+        track: model::Track,
+        cx: &mut Context<Self>,
+    ) {
+        self.action_notice = Some(format!("Adding to {}…", playlist.name).into());
+        let backend = services::AppServices::backend(cx);
+        let playlist_id = playlist.source_id.clone();
+        let track_id = track.source_id.clone();
+        let reply = catalog::request(&backend, |respond| BackendCommand::AddToPlaylist {
+            playlist_id,
+            track_id,
+            respond,
+        });
+        cx.spawn(async move |this, cx| {
+            let result = reply.await;
+            let _ = this.update(cx, |this, cx| {
+                this.action_notice = Some(match result {
+                    Ok(()) => {
+                        this.library
+                            .update(cx, |library, cx| library.playlist_grew(&playlist, cx));
+                        // The page, if it is showing this playlist, is out of date.
+                        this.playlist
+                            .update(cx, |page, cx| page.stale(&playlist.source_id, cx));
+                        format!("Added to {}", playlist.name).into()
+                    }
+                    Err(error) => error,
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     /// Closes the dialog unless Spotify is still making the playlist, so the
     /// answer is never thrown away.
     pub(super) fn close_create_playlist(&mut self, cx: &mut Context<Self>) -> bool {
@@ -552,6 +590,9 @@ impl Workspace {
             page::PageEvent::StartRadio(track) => self.start_track_radio(track.clone(), cx),
             page::PageEvent::ShowCredits(track) => self.show_credits(track.clone(), cx),
             page::PageEvent::CreatePlaylist => self.open_create_playlist(cx),
+            page::PageEvent::AddToPlaylist { playlist, track } => {
+                self.add_to_playlist(playlist.clone(), track.clone(), cx)
+            }
             page::PageEvent::OpenLocalFilesSettings => {
                 self.settings
                     .update(cx, |settings, cx| settings.show_local_files(cx));

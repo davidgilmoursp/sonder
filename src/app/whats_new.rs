@@ -39,43 +39,69 @@ use Tag::{Better, Fixed, New};
 const MONTHS: &[Month] = &[
     Month {
         name: "December 2026",
-        days: &[Day {
-            date: "Dec 1, 2026",
-            releases: &[Release {
-                version: "0.8.86",
-                notes: &[
-                    Note(
-                        New,
-                        "Create playlists. With none yet, a dashed Create playlist button sits under Playlists in the sidebar, and the Playlists page has a Create playlist button too. Name it and Sonder opens it. If it says it needs permission, sign out and back in once.",
-                    ),
-                    Note(
-                        New,
-                        "Album and playlist pages tint the top of the page with the colour most of the cover is made of, and playlist covers are now as big as album covers.",
-                    ),
-                    Note(
-                        New,
-                        "Hover a song and a heart appears beside its time, to like it or unlike it right from the list.",
-                    ),
-                    Note(
-                        Better,
-                        "New releases for you on Home (it was New from artists you play) now looks at every artist in one request through your playback connection, so it keeps showing up when Spotify is rate limiting Sonder.",
-                    ),
-                    Note(
-                        Better,
-                        "The lyrics panel slides in and its lines ripple out from the one being sung, and the queue slides in the same way.",
-                    ),
-                    Note(
-                        Better,
-                        "The lyrics button now sits with Mini player and Queue, with a new icon that is easier to tell apart from the queue's.",
-                    ),
-                    Note(Better, "Album titles are bold."),
-                    Note(
-                        Fixed,
-                        "Albums by two or more artists no longer show a stray space before the comma, like “glaive , kurtains”.",
-                    ),
-                ],
-            }],
-        }],
+        days: &[
+            Day {
+                date: "Dec 2, 2026",
+                releases: &[Release {
+                    version: "0.8.87",
+                    notes: &[
+                        Note(
+                            New,
+                            "Right-click a song, then Add to playlist, and pick one of your playlists from the list beside the menu. A note at the top says it was added.",
+                        ),
+                        Note(
+                            New,
+                            "Settings, Appearance: turn the cover gradient on albums and playlists off, and turn striped song lists on or off. Both are on by default.",
+                        ),
+                        Note(
+                            Better,
+                            "Albums, playlists, Liked Songs and Local Files now scroll as one page, with the cover and title scrolling away with the songs, instead of the song list scrolling in a box of its own.",
+                        ),
+                        Note(
+                            Better,
+                            "Song rows are clear instead of solid, so the cover colour shows through them. Every other row has a faint band.",
+                        ),
+                    ],
+                }],
+            },
+            Day {
+                date: "Dec 1, 2026",
+                releases: &[Release {
+                    version: "0.8.86",
+                    notes: &[
+                        Note(
+                            New,
+                            "Create playlists. With none yet, a dashed Create playlist button sits under Playlists in the sidebar, and the Playlists page has a Create playlist button too. Name it and Sonder opens it. If it says it needs permission, sign out and back in once.",
+                        ),
+                        Note(
+                            New,
+                            "Album and playlist pages tint the top of the page with the colour most of the cover is made of, and playlist covers are now as big as album covers.",
+                        ),
+                        Note(
+                            New,
+                            "Hover a song and a heart appears beside its time, to like it or unlike it right from the list.",
+                        ),
+                        Note(
+                            Better,
+                            "New releases for you on Home (it was New from artists you play) now looks at every artist in one request through your playback connection, so it keeps showing up when Spotify is rate limiting Sonder.",
+                        ),
+                        Note(
+                            Better,
+                            "The lyrics panel slides in and its lines ripple out from the one being sung, and the queue slides in the same way.",
+                        ),
+                        Note(
+                            Better,
+                            "The lyrics button now sits with Mini player and Queue, with a new icon that is easier to tell apart from the queue's.",
+                        ),
+                        Note(Better, "Album titles are bold."),
+                        Note(
+                            Fixed,
+                            "Albums by two or more artists no longer show a stray space before the comma, like “glaive , kurtains”.",
+                        ),
+                    ],
+                }],
+            },
+        ],
     },
     Month {
         name: "November 2026",

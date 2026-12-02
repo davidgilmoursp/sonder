@@ -236,6 +236,8 @@ pub(super) struct TrackRow {
     /// does. `None` for songs that cannot be liked.
     like: Option<(bool, bool, RowCallback)>,
     menu_position: Option<gpui_kit::Point<Pixels>>,
+    /// Sits on the faint band that marks every other row.
+    striped: bool,
 }
 
 impl TrackRow {
@@ -264,6 +266,7 @@ impl TrackRow {
             on_hover: None,
             like: None,
             menu_position: None,
+            striped: false,
         }
     }
 
@@ -284,6 +287,11 @@ impl TrackRow {
 
     pub(super) fn hide_artwork(mut self, hide: bool) -> Self {
         self.hide_artwork = hide;
+        self
+    }
+
+    pub(super) fn striped(mut self, striped: bool) -> Self {
+        self.striped = striped;
         self
     }
 
@@ -450,10 +458,14 @@ impl RenderOnce for TrackRow {
         let index = self.index;
         let menu_position = self.menu_position;
         let rem_size = window.rem_size();
+        // Rows are clear at rest, so a cover's colour wash shows through them.
+        let highlight = rgb(components::hover_fill(palette.selection));
         let base = if self.current {
-            palette.selection
+            rgb(palette.selection)
+        } else if self.striped {
+            components::row_stripe(palette)
         } else {
-            palette.surface
+            gpui_kit::Rgba { a: 0., ..highlight }
         };
         let artists = self.artist_line(window);
         let album_text = ellipsized_line()
@@ -497,11 +509,7 @@ impl RenderOnce for TrackRow {
             .px_3()
             .rounded_lg()
             .justify_start()
-            .bg(rgb(if self.current {
-                palette.selection
-            } else {
-                palette.surface
-            }))
+            .bg(base)
             .when_some(self.on_hover, |row, handler| row.on_hover(handler))
             .child(
                 div()
@@ -720,13 +728,7 @@ impl RenderOnce for TrackRow {
                 })
             });
         let row = if let Some(transition) = self.hover_transition.filter(|_| !self.current) {
-            transition.apply(
-                row,
-                window,
-                base,
-                components::hover_fill(palette.selection),
-                cx.reduce_motion(),
-            )
+            transition.apply_over(row, window, base, highlight, cx.reduce_motion())
         } else {
             row.into_any_element()
         };

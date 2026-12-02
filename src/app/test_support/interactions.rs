@@ -670,9 +670,28 @@ fn client_id_validation_keeps_focus_and_only_submits_valid_input() {
     fixture.no_commands();
 }
 
+/// Scrolls the settings page down by `pixels`, as the wheel would.
+fn scroll_settings(fixture: &mut Fixture, pixels: f32) {
+    fixture.update(|window, cx| {
+        let position = window.find("settings-page").bounds().center();
+        window.dispatch_event(
+            gpui_kit::ScrollWheelEvent {
+                position,
+                delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-pixels))),
+                modifiers: Default::default(),
+                touch_phase: gpui_kit::TouchPhase::Moved,
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+}
+
 #[test]
 fn autoplay_switch_updates_preferences_and_rendered_state() {
     let mut fixture = Fixture::new(true);
+    // Appearance is longer than it was, so Playback starts below the fold.
+    scroll_settings(&mut fixture, 300.);
     fixture.update(|window, cx| {
         assert_eq!(window.find("settings-autoplay").checked(), Some(true));
         window.click("settings-autoplay", cx);
@@ -724,6 +743,7 @@ fn streaming_quality_starts_very_high_and_follows_the_choice() {
             crate::storage::StreamingQuality::VeryHigh
         );
     });
+    scroll_settings(&mut fixture, 300.);
     fixture.update(|window, cx| window.click(("settings-streaming-quality", 160usize), cx));
     fixture.update(|_, cx| {
         assert_eq!(
@@ -851,6 +871,100 @@ fn pressing_inside_the_track_menu_keeps_it_open_without_playing_the_row_beneath(
     fixture.mouse_up(menu_padding);
 
     fixture.update(|window, _| assert!(window.try_find(("track-menu-play", 1usize)).is_some()));
+    fixture.no_commands();
+}
+
+/// A loaded library with three songs and one playlist of the listener's own.
+fn library_with_a_playlist(fixture: &mut Fixture) {
+    fixture.update(|_, cx| {
+        services::AppServices::library(cx).update(cx, |library, cx| {
+            library.handle_backend_event(
+                BackendEvent::LibraryLoaded {
+                    generation: 0,
+                    liked_tracks: (0..3).map(track).collect(),
+                    playlists: vec![model::Playlist {
+                        owner: "You".into(),
+                        ..paged_playlist()
+                    }],
+                },
+                0,
+                cx,
+            );
+        });
+    });
+}
+
+#[test]
+fn a_song_menu_lists_my_playlists_beside_it_and_adds_to_the_one_chosen() {
+    let mut fixture = Fixture::new(false);
+    library_with_a_playlist(&mut fixture);
+    fixture.right_click_track(1);
+    // Closed until it is asked for.
+    fixture.update(|window, _| {
+        assert!(window.try_find(("track-menu-playlist", 1usize)).is_some());
+        assert!(
+            window
+                .try_find(("track-menu-playlist-item", 0usize))
+                .is_none()
+        );
+    });
+    fixture.update(|window, cx| window.hover(("track-menu-playlist", 1usize), cx));
+    fixture.update(|window, _| {
+        assert!(
+            window
+                .try_find(("track-menu-playlist-item", 0usize))
+                .is_some()
+        );
+    });
+    // Moving on to another entry takes it back in.
+    fixture.update(|window, cx| window.hover(("track-menu-play", 1usize), cx));
+    fixture.update(|window, _| {
+        assert!(
+            window
+                .try_find(("track-menu-playlist-item", 0usize))
+                .is_none()
+        );
+    });
+    fixture.update(|window, cx| window.click(("track-menu-playlist", 1usize), cx));
+    fixture.update(|window, cx| window.click(("track-menu-playlist-item", 0usize), cx));
+    match fixture.backend.commands.try_recv().expect("add command") {
+        BackendCommand::AddToPlaylist {
+            playlist_id,
+            track_id,
+            respond,
+        } => {
+            assert!(!playlist_id.is_empty());
+            assert!(!track_id.is_empty());
+            respond.send(Ok(())).unwrap();
+        }
+        command => panic!("unexpected command: {command:?}"),
+    }
+    // The menu is gone, and the answer is shown.
+    fixture.update(|window, _| assert!(window.try_find(("track-menu-playlist", 1usize)).is_none()));
+    let workspace = fixture.workspace.clone().unwrap();
+    fixture.update(|_, cx| {
+        let workspace = workspace.upgrade().unwrap();
+        let notice = workspace.read(cx).action_notice.clone().unwrap();
+        assert!(notice.starts_with("Added to"), "{notice}");
+    });
+    fixture.no_commands();
+}
+
+#[test]
+fn with_no_playlists_a_song_menu_cannot_add_to_one() {
+    let mut fixture = Fixture::new(false);
+    library_without_playlists(&mut fixture);
+    fixture.right_click_track(0);
+    fixture.update(|window, cx| {
+        window.hover(("track-menu-playlist", 0usize), cx);
+    });
+    fixture.update(|window, _| {
+        assert!(
+            window
+                .try_find(("track-menu-playlist-item", 0usize))
+                .is_none()
+        );
+    });
     fixture.no_commands();
 }
 
@@ -2684,6 +2798,26 @@ fn playlist_scroll_jumps_directly_to_the_final_viewport_after_debounce() {
     else {
         panic!("visible page request")
     };
+    // The last screenful starts partway up a row from the previous page, so
+    // that page is wanted too. Nothing between the jumps was asked for.
+    assert_eq!(offset, 99_975);
+    respond
+        .send(Ok(model::PlaylistTrackPage {
+            source_offsets: vec![],
+            tracks: (99_975..99_990).map(track).collect(),
+            next_offset: Some(99_990),
+            total: 100_000,
+        }))
+        .unwrap();
+    fixture.update(|_, _| {});
+    fixture.cx.advance_clock(Duration::from_millis(300));
+    fixture.update(|_, _| {});
+    let BackendCommand::LoadPlaylist {
+        offset, respond, ..
+    } = fixture.backend.commands.try_recv().unwrap()
+    else {
+        panic!("last page request")
+    };
     assert_eq!(offset, 99_990);
     respond
         .send(Ok(model::PlaylistTrackPage {
@@ -3535,6 +3669,101 @@ fn recent_album_pages_restore_scroll_without_refetching() {
     fixture.no_commands();
     fixture
         .update(|window, _| assert_eq!(window.find(("spotify-track", 15usize)).bounds(), before));
+}
+
+#[test]
+fn the_album_page_scrolls_as_a_whole_taking_its_header_with_it() {
+    let mut fixture = Fixture::new(false);
+    let workspace = fixture.workspace.clone().unwrap();
+    fixture.update(|_, cx| {
+        workspace.upgrade().unwrap().update(cx, |workspace, cx| {
+            workspace.open_album(
+                model::AlbumRef {
+                    name: "a".into(),
+                    source_id: Some("a".into()),
+                    ..Default::default()
+                },
+                Route::LikedSongs,
+                cx,
+            );
+        })
+    });
+    let BackendCommand::LoadAlbum { respond, .. } = fixture.backend.commands.try_recv().unwrap()
+    else {
+        panic!("album request")
+    };
+    respond
+        .send(Ok((
+            model::Album {
+                provider: model::Provider::Spotify,
+                source_id: "a".into(),
+                spotify_uri: None,
+                name: "a".into(),
+                artists: vec![],
+                release_date: None,
+                artwork_url: None,
+                track_count: Some(40),
+            },
+            (0..40).map(track).collect(),
+        )))
+        .unwrap();
+    fixture.update(|_, _| {});
+    let (play, row) = fixture.update(|window, _| {
+        (
+            window.find("album-play").bounds().top(),
+            window.find(("spotify-track", 1usize)).bounds().top(),
+        )
+    });
+    fixture.update(|window, cx| {
+        let position = window.find(("spotify-track", 1usize)).bounds().center();
+        window.dispatch_event(
+            gpui_kit::ScrollWheelEvent {
+                position,
+                delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-120.))),
+                modifiers: Default::default(),
+                touch_phase: gpui_kit::TouchPhase::Moved,
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+    // The header and the songs move together, by what was scrolled.
+    fixture.update(|window, _| {
+        let moved_play: f32 = (play - window.find("album-play").bounds().top()).into();
+        let moved_row: f32 = (row - window.find(("spotify-track", 1usize)).bounds().top()).into();
+        assert!((moved_play - 120.).abs() < 1., "header moved {moved_play}");
+        assert!((moved_row - 120.).abs() < 1., "song moved {moved_row}");
+    });
+    fixture.no_commands();
+}
+
+#[test]
+fn the_cover_gradient_and_striped_rows_switches_default_on_and_save() {
+    let mut fixture = Fixture::new(true);
+    fixture.update(|_, cx| {
+        let preferences = services::AppServices::preferences(cx);
+        assert!(preferences.cover_gradient && preferences.striped_rows);
+    });
+    scroll_settings(&mut fixture, 150.);
+    fixture.update(|window, cx| {
+        assert_eq!(window.find("settings-cover-gradient").checked(), Some(true));
+        window.click("settings-cover-gradient", cx);
+    });
+    fixture.update(|window, cx| {
+        let preferences = services::AppServices::preferences(cx);
+        assert!(!preferences.cover_gradient && preferences.striped_rows);
+        assert_eq!(
+            window.find("settings-cover-gradient").checked(),
+            Some(false)
+        );
+        window.click("settings-striped-rows", cx);
+    });
+    fixture.update(|window, cx| {
+        let preferences = services::AppServices::preferences(cx);
+        assert!(!preferences.cover_gradient && !preferences.striped_rows);
+        assert_eq!(window.find("settings-striped-rows").checked(), Some(false));
+    });
+    fixture.no_commands();
 }
 
 #[test]

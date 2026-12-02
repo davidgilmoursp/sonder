@@ -147,6 +147,10 @@ pub struct AppPreferences {
     pub normalise_volume: bool,
     /// Closing the window keeps Sonder running from the tray (Windows).
     pub keep_in_tray: bool,
+    /// Album and playlist pages wash their top in the cover's colour.
+    pub cover_gradient: bool,
+    /// Every other song row sits on a faint band. On unless turned off.
+    pub striped_rows: bool,
     /// Starts Sonder when the listener signs in to Windows.
     pub launch_at_login: bool,
     pub streaming_quality: StreamingQuality,
@@ -210,6 +214,8 @@ impl Default for AppPreferences {
             volume_percent: 72,
             normalise_volume: false,
             keep_in_tray: false,
+            cover_gradient: true,
+            striped_rows: true,
             launch_at_login: false,
             streaming_quality: StreamingQuality::default(),
             player: crate::playback::Engine::default(),
@@ -456,6 +462,8 @@ impl Store {
             .map_or(72, |percent| percent.min(100));
         let normalise_volume = self.preference("normalise_volume")?.as_deref() == Some("true");
         let keep_in_tray = self.preference("keep_in_tray")?.as_deref() == Some("true");
+        let cover_gradient = self.preference("cover_gradient")?.as_deref() != Some("false");
+        let striped_rows = self.preference("striped_rows")?.as_deref() != Some("false");
         let launch_at_login = self.preference("launch_at_login")?.as_deref() == Some("true");
         let streaming_quality = self
             .preference("streaming_quality")?
@@ -504,6 +512,8 @@ impl Store {
             volume_percent,
             normalise_volume,
             keep_in_tray,
+            cover_gradient,
+            striped_rows,
             launch_at_login,
             streaming_quality,
             player,
@@ -668,6 +678,14 @@ impl Store {
 
     pub fn set_keep_in_tray(&mut self, keep: bool) -> Result<()> {
         self.set_preference("keep_in_tray", if keep { "true" } else { "false" })
+    }
+
+    pub fn set_cover_gradient(&mut self, on: bool) -> Result<()> {
+        self.set_preference("cover_gradient", if on { "true" } else { "false" })
+    }
+
+    pub fn set_striped_rows(&mut self, on: bool) -> Result<()> {
+        self.set_preference("striped_rows", if on { "true" } else { "false" })
     }
 
     pub fn set_streaming_quality(&mut self, quality: StreamingQuality) -> Result<()> {
@@ -1636,6 +1654,8 @@ mod tests {
         store.set_equalizer(eq).unwrap();
         store.set_normalise_volume(true).unwrap();
         store.set_keep_in_tray(true).unwrap();
+        store.set_cover_gradient(false).unwrap();
+        store.set_striped_rows(false).unwrap();
         store.set_launch_at_login(true).unwrap();
         store
             .set_streaming_quality(super::StreamingQuality::High)
@@ -1655,6 +1675,8 @@ mod tests {
                 volume_percent: 35,
                 normalise_volume: true,
                 keep_in_tray: true,
+                cover_gradient: false,
+                striped_rows: false,
                 launch_at_login: true,
                 streaming_quality: super::StreamingQuality::High,
                 player: crate::playback::Engine::Soloist,

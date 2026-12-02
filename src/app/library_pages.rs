@@ -192,6 +192,9 @@ pub(super) struct LibraryTracksPage {
     /// Where the "From link" button is, so a press on it is not also a press
     /// outside the popover.
     _tracks_subscription: Subscription,
+    /// The page's scroll position: the heading and songs scroll together.
+    rows: track_list::PageRows,
+    _tracks_observer: Subscription,
 }
 
 struct LinkPopoverState {
@@ -218,6 +221,8 @@ impl LibraryTracksPage {
             section,
             library: services::AppServices::library(cx),
             _tracks_subscription: page::forward(&tracks, cx),
+            _tracks_observer: cx.observe(&tracks, |_, _, cx| cx.notify()),
+            rows: track_list::PageRows::new(cx, |_, _| {}),
             tracks,
             search: None,
             link: None,
@@ -411,35 +416,131 @@ impl LibraryTracksPage {
     }
 }
 
+impl LibraryTracksPage {
+    /// The title and, for local files, the search and folder buttons.
+    fn heading(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let palette = appearance::Appearance::palette(cx);
+        let section = self.section;
+        let (tracks, detail) = {
+            let library = self.library.read(cx);
+            let tracks = section.tracks(library);
+            (tracks.clone(), section.detail(library, tracks.len()))
+        };
+        // The field stays while it holds a query, so a search with no matches
+        // can still be cleared; it is hidden only when there is nothing to search.
+        let searching = self
+            .search
+            .as_ref()
+            .is_some_and(|search| !search.query.is_empty());
+        let search = (searching || !tracks.is_empty())
+            .then(|| self.search_field(palette, window, cx))
+            .flatten();
+        components::page_heading(palette, section.title(), detail).when(
+            section == LibrarySection::LocalFiles,
+            |heading| {
+                heading.child(
+                    div()
+                        .relative()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap_2()
+                        .children(search)
+                        .child(self.link_button(palette, cx))
+                        .children(self.link_layer(window, cx))
+                        .child(
+                            components::outlined_icon_button(
+                                palette,
+                                "local-files-folders",
+                                CadenceIcon::Folder,
+                                "Folders",
+                            )
+                            .test_support()
+                            .on_click(
+                                cx.listener(|_, _, _, cx| {
+                                    cx.emit(PageEvent::OpenLocalFilesSettings)
+                                }),
+                            ),
+                        ),
+                )
+            },
+        )
+    }
+
+    /// One item of the scrolling page: the heading, the column titles, a
+    /// song, or the space at the foot.
+    fn list_item(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let palette = appearance::Appearance::palette(cx);
+        let pad = Rems(2.).to_pixels(window.rem_size());
+        let songs = self.tracks.read(cx).track_count();
+        if index == 0 {
+            return div()
+                .w_full()
+                .px_8()
+                .pt_3()
+                .child(self.heading(window, cx))
+                .into_any_element();
+        }
+        if index == 1 {
+            return div()
+                .w_full()
+                .pl(pad)
+                .pr(pad + px(16.))
+                .child(self.tracks.read(cx).column_titles(palette, window))
+                .into_any_element();
+        }
+        if index < track_list::ROWS_BEFORE + songs {
+            let compact = self.tracks.read(cx).is_compact(window);
+            let row = self.tracks.update(cx, |list, cx| {
+                list.row(index - track_list::ROWS_BEFORE, compact, window, cx)
+            });
+            return div()
+                .w_full()
+                .pl(pad)
+                .pr(pad + px(16.))
+                .child(row)
+                .into_any_element();
+        }
+        div().w_full().h(pad).into_any_element()
+    }
+}
+
 impl Render for LibraryTracksPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = appearance::Appearance::palette(cx);
         let section = self.section;
-        let (tracks, loaded, detail, no_folders) = {
+        let (tracks, loaded, no_folders) = {
             let library = self.library.read(cx);
-            let tracks = section.tracks(library);
             (
-                tracks.clone(),
+                section.tracks(library).clone(),
                 section.loaded(library),
-                section.detail(library, tracks.len()),
                 section == LibrarySection::LocalFiles && !library.has_local_files(),
             )
         };
         let listed = self.searched(tracks.clone());
+        // Songs scroll with the page. Anything else is short and sits under
+        // the heading.
         let content = if !tracks.is_empty() && listed.is_empty() {
             let query = self
                 .search
                 .as_ref()
                 .map_or("", |search| search.query.as_str());
-            components::empty_state(
-                palette,
-                CadenceIcon::Search,
-                format!("No songs match “{query}”"),
-                Some("Try a different word.".into()),
+            Some(
+                components::empty_state(
+                    palette,
+                    CadenceIcon::Search,
+                    format!("No songs match “{query}”"),
+                    Some("Try a different word.".into()),
+                )
+                .into_any_element(),
             )
-            .into_any_element()
         } else if tracks.is_empty() {
-            if no_folders {
+            Some(if no_folders {
                 components::empty_state(
                     palette,
                     CadenceIcon::Folder,
@@ -453,55 +554,35 @@ impl Render for LibraryTracksPage {
                     .into_any_element()
             } else {
                 components::page_detail(palette, section.loading_message()).into_any_element()
-            }
+            })
         } else {
             self.tracks
                 .update(cx, |list, cx| list.show(section.list_id(), listed, cx));
-            self.tracks.clone().into_any_element()
+            None
         };
-
-        // The field stays while it holds a query, so a search with no matches
-        // can still be cleared; it is hidden only when there is nothing to search.
-        let searching = self
-            .search
-            .as_ref()
-            .is_some_and(|search| !search.query.is_empty());
-        let search = (searching || !tracks.is_empty())
-            .then(|| self.search_field(palette, window, cx))
-            .flatten();
-        let heading =
-            components::page_heading(palette, section.title(), detail).when(
-                section == LibrarySection::LocalFiles,
-                |heading| {
-                    heading.child(
-                        div()
-                            .relative()
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .gap_2()
-                            .children(search)
-                            .child(self.link_button(palette, cx))
-                            .children(self.link_layer(window, cx))
-                            .child(
-                                components::outlined_icon_button(
-                                    palette,
-                                    "local-files-folders",
-                                    CadenceIcon::Folder,
-                                    "Folders",
-                                )
-                                .test_support()
-                                .on_click(cx.listener(
-                                    |_, _, _, cx| cx.emit(PageEvent::OpenLocalFilesSettings),
-                                )),
-                            ),
-                    )
-                },
-            );
-        components::page(section.page_id())
-            .pt_3()
-            .child(heading)
-            .child(content)
+        if let Some(content) = content {
+            return components::page(section.page_id())
+                .pt_3()
+                .child(self.heading(window, cx))
+                .child(content)
+                .into_any_element();
+        }
+        let songs = self.tracks.read(cx).track_count();
+        self.rows.sync(
+            section.page_id(),
+            songs + track_list::ROWS_BEFORE + track_list::ROWS_AFTER,
+            tokens::TRACK_ROW_HEIGHT.to_pixels(window.rem_size()),
+            window,
+        );
+        div()
+            .id(section.page_id())
+            .relative()
+            .size_full()
+            .min_h_0()
+            .child(self.rows.view(cx, |page, index, window, cx| {
+                page.list_item(index, window, cx)
+            }))
+            .into_any_element()
     }
 }
 

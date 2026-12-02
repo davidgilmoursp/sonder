@@ -33,6 +33,8 @@ pub(super) const FOCUS_RING_CLEARANCE: Rems = Rems(0.375);
 pub(super) const PAGE_HEADING_GAP: Rems = Rems(0.4375);
 
 pub(super) const TOOLBAR_HEIGHT: Rems = Rems(4.5);
+/// A song row and the breathing room round it, as the song lists lay it out.
+pub(super) const TRACK_ROW_HEIGHT: Rems = Rems(4.);
 pub(super) const AVATAR_SIZE: Rems = Rems(2.5);
 pub(super) const SEARCH_FIELD_WIDTH: Rems = Rems(32.5);
 pub(super) const COMPACT_SEARCH_FIELD_WIDTH: Rems = Rems(21.25);

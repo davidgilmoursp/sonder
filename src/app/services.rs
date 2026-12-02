@@ -743,6 +743,30 @@ impl AppServices {
         result
     }
 
+    pub(super) fn set_cover_gradient(on: bool, cx: &mut App) -> Option<anyhow::Result<()>> {
+        let services = cx.global_mut::<Self>();
+        let result = services
+            .store
+            .as_mut()
+            .map(|store| store.set_cover_gradient(on));
+        if result.as_ref().is_some_and(|result| result.is_ok()) {
+            services.preferences.cover_gradient = on;
+        }
+        result
+    }
+
+    pub(super) fn set_striped_rows(on: bool, cx: &mut App) -> Option<anyhow::Result<()>> {
+        let services = cx.global_mut::<Self>();
+        let result = services
+            .store
+            .as_mut()
+            .map(|store| store.set_striped_rows(on));
+        if result.as_ref().is_some_and(|result| result.is_ok()) {
+            services.preferences.striped_rows = on;
+        }
+        result
+    }
+
     pub(super) fn set_keep_in_tray(keep: bool, cx: &mut App) -> Option<anyhow::Result<()>> {
         let services = cx.global_mut::<Self>();
         let result = services

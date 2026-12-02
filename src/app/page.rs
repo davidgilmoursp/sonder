@@ -20,6 +20,11 @@ pub(super) enum PageEvent {
     ShowCredits(model::Track),
     /// The dialog that names and makes a new playlist.
     CreatePlaylist,
+    /// Puts a song at the end of one of the listener's playlists.
+    AddToPlaylist {
+        playlist: model::Playlist,
+        track: model::Track,
+    },
     /// Settings, at the folders Local Files reads.
     OpenLocalFilesSettings,
 }

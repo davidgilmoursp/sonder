@@ -11,8 +11,9 @@ use rspotify::{
     AuthCodePkceSpotify, Config, Credentials, OAuth, Token,
     model::{
         AlbumId, AlbumType, ArtistId, FullAlbum, FullArtist, FullTrack, Id, Image, LibraryId,
-        Market, PlayableItem, PlaylistId, SavedTrack, SearchResult, SearchType, SimplifiedAlbum,
-        SimplifiedArtist, SimplifiedPlaylist, SimplifiedTrack, TimeRange, TrackId, UserId,
+        Market, PlayableId, PlayableItem, PlaylistId, SavedTrack, SearchResult, SearchType,
+        SimplifiedAlbum, SimplifiedArtist, SimplifiedPlaylist, SimplifiedTrack, TimeRange, TrackId,
+        UserId,
     },
     prelude::{BaseClient, OAuthClient},
     scopes,
@@ -522,6 +523,7 @@ impl Spotify {
                 "playlist-read-private",
                 "playlist-read-collaborative",
                 "playlist-modify-private",
+                "playlist-modify-public",
                 "user-read-private",
                 "user-top-read",
                 "user-read-recently-played"
@@ -1180,6 +1182,38 @@ impl Spotify {
                 track_count: 0,
                 artwork_url: artwork_url(&created.images),
             })
+        })
+        .await
+    }
+
+    /// Puts one song at the end of one of the listener's playlists. Spotify
+    /// wants the permission that matches the playlist's visibility, so either
+    /// one will do here and Spotify refuses the wrong one.
+    pub async fn add_to_playlist(&self, playlist_id: &str, track_id: &str) -> Result<()> {
+        let playlist = PlaylistId::from_id(playlist_id)?;
+        let track = TrackId::from_id(track_id)?;
+        self.gated(async {
+            let authorized = self
+                .client
+                .token
+                .lock()
+                .await
+                .map_err(|_| anyhow!("could not lock Spotify token state"))?
+                .as_ref()
+                .is_some_and(|token| {
+                    token.scopes.contains("playlist-modify-private")
+                        || token.scopes.contains("playlist-modify-public")
+                });
+            if !authorized {
+                bail!(
+                    "To add songs to playlists, sign out of Sonder and sign in again to grant playlist editing permission"
+                );
+            }
+            self.client
+                .playlist_add_items(playlist, [PlayableId::Track(track)], None)
+                .await
+                .context("could not add the song to the playlist")?;
+            Ok(())
         })
         .await
     }

@@ -235,6 +235,22 @@ impl Workspace {
                     }
                     cx.notify();
                 }
+                settings::SettingsEvent::SetCoverGradient(on) => {
+                    let result = services::AppServices::set_cover_gradient(*on, cx);
+                    let result = services::require_settings_storage(result);
+                    if let Some(error) = services::preference_save_error("cover gradient", result) {
+                        this.last_error = Some(error);
+                    }
+                    cx.notify();
+                }
+                settings::SettingsEvent::SetStripedRows(on) => {
+                    let result = services::AppServices::set_striped_rows(*on, cx);
+                    let result = services::require_settings_storage(result);
+                    if let Some(error) = services::preference_save_error("striped rows", result) {
+                        this.last_error = Some(error);
+                    }
+                    cx.notify();
+                }
                 settings::SettingsEvent::SetKeepInTray(keep) => {
                     let result = services::AppServices::set_keep_in_tray(*keep, cx);
                     let result = services::require_settings_storage(result);
