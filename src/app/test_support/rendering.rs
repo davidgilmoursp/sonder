@@ -23,6 +23,8 @@ enum Scene {
     AlbumNoStripes,
     AlbumScrolled,
     TrackMenuPlaylists,
+    SidebarPlaylistMenu,
+    DeletePlaylistDialog,
     SettingsVisual,
     AlbumLoading,
     AlbumReview,
@@ -113,6 +115,8 @@ fn scenes() -> Vec<(&'static str, Scene)> {
         ("album-no-stripes", Scene::AlbumNoStripes),
         ("album-scrolled", Scene::AlbumScrolled),
         ("track-menu-playlists", Scene::TrackMenuPlaylists),
+        ("sidebar-playlist-menu", Scene::SidebarPlaylistMenu),
+        ("delete-playlist", Scene::DeletePlaylistDialog),
         ("settings-visual", Scene::SettingsVisual),
         ("album-loading", Scene::AlbumLoading),
         ("album-review", Scene::AlbumReview),
@@ -382,7 +386,7 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
                     partial.album_ref = full.album_ref.clone();
                     workspace.library.update(cx, |library, cx| { library.handle_backend_event(BackendEvent::LibraryLoaded { generation: 0, liked_tracks: vec![full, partial], playlists: vec![] }, 0, cx); });
                 }
-                Scene::TrackMenuPlaylists => {
+                Scene::TrackMenuPlaylists | Scene::SidebarPlaylistMenu | Scene::DeletePlaylistDialog => {
                     let playlists = ["Late night drive", "Gym", "Sunday morning", "Road trip 2026"].iter().enumerate().map(|(index, name)| model::Playlist {
                         provider: model::Provider::Spotify, source_id: format!("mine-{index}"), name: (*name).into(), owner: "You".into(), track_count: 12 + index as u32, artwork_url: None,
                     }).collect();
@@ -1000,6 +1004,31 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
             .unwrap();
             settle(&mut cx, handle.into());
         }
+        Scene::SidebarPlaylistMenu | Scene::DeletePlaylistDialog => {
+            cx.update_window(handle.into(), |_, window, cx| {
+                let position = window.find(("sidebar-playlist", 1usize)).bounds().center();
+                window.dispatch_event(
+                    MouseDownEvent {
+                        button: MouseButton::Right,
+                        position,
+                        modifiers: Default::default(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+            })
+            .unwrap();
+            settle(&mut cx, handle.into());
+            if matches!(scene, Scene::DeletePlaylistDialog) {
+                cx.update_window(handle.into(), |_, window, cx| {
+                    window.click("sidebar-playlist-delete", cx)
+                })
+                .unwrap();
+                settle(&mut cx, handle.into());
+            }
+        }
         Scene::TrackMenuPlaylists => {
             cx.update_window(handle.into(), |_, window, cx| {
                 let position = window.find(("spotify-track", 1usize)).bounds().center();
@@ -1568,6 +1597,24 @@ pub(crate) fn run() {
                 ThemePreference::Light,
             ),
             ("album-more", Scene::AlbumMore, 1280., ThemePreference::Dark),
+            (
+                "sidebar-menu",
+                Scene::SidebarPlaylistMenu,
+                1280.,
+                ThemePreference::Dark,
+            ),
+            (
+                "delete-dialog",
+                Scene::DeletePlaylistDialog,
+                1280.,
+                ThemePreference::Dark,
+            ),
+            (
+                "delete-dialog-light",
+                Scene::DeletePlaylistDialog,
+                1280.,
+                ThemePreference::Light,
+            ),
             (
                 "album-more-light",
                 Scene::AlbumMore,

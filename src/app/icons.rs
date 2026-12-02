@@ -21,6 +21,7 @@ pub(super) enum CadenceIcon {
     ChevronLeft,
     ChevronRight,
     More,
+    Trash,
     Close,
     SkipBack,
     Pause,
@@ -59,7 +60,7 @@ pub(super) enum CadenceIcon {
 
 impl CadenceIcon {
     #[cfg(test)]
-    pub(super) const ALL: [Self; 49] = [
+    pub(super) const ALL: [Self; 50] = [
         Self::Home,
         Self::HomeFilled,
         Self::Heart,
@@ -109,6 +110,7 @@ impl CadenceIcon {
         Self::Plus,
         Self::ChevronRight,
         Self::More,
+        Self::Trash,
     ];
 
     fn file_name(self) -> &'static str {
@@ -162,6 +164,7 @@ impl CadenceIcon {
             Self::Plus => "plus",
             Self::ChevronRight => "chevron-right",
             Self::More => "more",
+            Self::Trash => "trash",
         }
     }
 }

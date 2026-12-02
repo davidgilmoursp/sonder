@@ -1218,6 +1218,39 @@ impl Spotify {
         .await
     }
 
+    /// Takes a playlist out of the listener's library. Spotify has no other
+    /// delete: for a playlist the listener made, this is what its own apps call
+    /// Delete, and for one they only follow it is Remove from library. Either
+    /// modify permission will do; Spotify refuses the wrong one.
+    pub async fn delete_playlist(&self, playlist_id: &str) -> Result<()> {
+        let playlist = PlaylistId::from_id(playlist_id)?;
+        self.gated(async {
+            let authorized = self
+                .client
+                .token
+                .lock()
+                .await
+                .map_err(|_| anyhow!("could not lock Spotify token state"))?
+                .as_ref()
+                .is_some_and(|token| {
+                    token.scopes.contains("user-library-modify")
+                        && (token.scopes.contains("playlist-modify-private")
+                            || token.scopes.contains("playlist-modify-public"))
+                });
+            if !authorized {
+                bail!(
+                    "To delete playlists, sign out of Sonder and sign in again to grant playlist editing permission"
+                );
+            }
+            self.client
+                .library_remove([LibraryId::Playlist(playlist)])
+                .await
+                .context("could not delete the playlist")?;
+            Ok(())
+        })
+        .await
+    }
+
     /// A click-driven, idempotent library write behind the existing token and
     /// rate-limit gate. Older sessions need consent for this additional scope.
     pub async fn set_track_liked(&self, source_id: &str, liked: bool) -> Result<()> {

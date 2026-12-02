@@ -459,9 +459,9 @@ impl RenderOnce for TrackRow {
         let menu_position = self.menu_position;
         let rem_size = window.rem_size();
         // Rows are clear at rest, so a cover's colour wash shows through them.
-        let highlight = rgb(components::hover_fill(palette.selection));
+        let highlight = components::row_glass(palette, false);
         let base = if self.current {
-            rgb(palette.selection)
+            components::row_glass(palette, true)
         } else if self.striped {
             components::row_stripe(palette)
         } else {

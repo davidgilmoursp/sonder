@@ -51,6 +51,15 @@ impl Workspace {
         if self.close_create_playlist(cx) {
             return;
         }
+        if self
+            .sidebar
+            .update(cx, |sidebar, cx| sidebar.close_playlist_menu(cx))
+        {
+            return;
+        }
+        if self.close_delete_playlist(cx) {
+            return;
+        }
         if self.close_credits(cx) {
             return;
         }
@@ -462,6 +471,71 @@ impl Workspace {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Asks whether to delete a playlist the listener right-clicked in the
+    /// sidebar. Nothing is sent to Spotify until they confirm.
+    pub(super) fn open_delete_playlist(
+        &mut self,
+        playlist: model::Playlist,
+        cx: &mut Context<Self>,
+    ) {
+        if self.delete_playlist.is_some() {
+            return;
+        }
+        self.close_track_menus(cx);
+        let own = services::AppServices::session(cx)
+            .read(cx)
+            .profile()
+            .is_none_or(|profile| {
+                playlist.owner == profile.display_name || playlist.owner == "You"
+            });
+        let dialog = cx.new(|_| delete_playlist_dialog::DeletePlaylistDialog::new(playlist, own));
+        let subscription = cx.subscribe(
+            &dialog,
+            |this, _, event: &delete_playlist_dialog::DeletePlaylistEvent, cx| match event {
+                delete_playlist_dialog::DeletePlaylistEvent::Cancel => {
+                    this.close_delete_playlist(cx);
+                }
+                delete_playlist_dialog::DeletePlaylistEvent::Deleted(playlist) => {
+                    this.delete_playlist = None;
+                    this.library.update(cx, |library, cx| {
+                        library.playlist_removed(&playlist.source_id, cx)
+                    });
+                    // Showing the playlist that just went: back to the list.
+                    let showing = this.router.route() == Route::Playlist
+                        && this
+                            .playlist
+                            .read(cx)
+                            .selected
+                            .as_ref()
+                            .is_some_and(|shown| shown.source_id == playlist.source_id);
+                    if showing {
+                        this.navigate(Route::Playlists, cx);
+                    }
+                    this.action_notice = Some(format!("Deleted {}", playlist.name).into());
+                    cx.notify();
+                }
+            },
+        );
+        self.delete_playlist_opened += 1;
+        self.delete_playlist = Some(workspace::DeletePlaylistOpen {
+            dialog,
+            _subscription: subscription,
+        });
+        cx.notify();
+    }
+
+    /// Closes the confirmation unless Spotify is still answering.
+    pub(super) fn close_delete_playlist(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(open) = self.delete_playlist.as_ref() else {
+            return false;
+        };
+        if !open.dialog.read(cx).busy() {
+            self.delete_playlist = None;
+            cx.notify();
+        }
+        true
     }
 
     /// Closes the dialog unless Spotify is still making the playlist, so the

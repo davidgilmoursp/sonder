@@ -46,6 +46,9 @@ pub(super) struct Workspace {
     /// each plays its own entrance.
     pub(super) create_playlist: Option<CreatePlaylistOpen>,
     pub(super) create_playlist_opened: u32,
+    /// The delete-playlist confirmation, while it is open, and its count.
+    pub(super) delete_playlist: Option<DeletePlaylistOpen>,
+    pub(super) delete_playlist_opened: u32,
     wheel_scroll: Rc<std::cell::RefCell<smooth_scroll::WheelScroll>>,
     wheel_route: Option<Route>,
     _subscriptions: Vec<Subscription>,
@@ -60,6 +63,12 @@ pub(super) struct SoloistSetupOpen {
 /// The open new-playlist dialog and the subscription that follows it.
 pub(super) struct CreatePlaylistOpen {
     pub(super) dialog: Entity<create_playlist_dialog::CreatePlaylistDialog>,
+    pub(super) _subscription: Subscription,
+}
+
+/// The open delete-playlist confirmation and the subscription that follows it.
+pub(super) struct DeletePlaylistOpen {
+    pub(super) dialog: Entity<delete_playlist_dialog::DeletePlaylistDialog>,
     pub(super) _subscription: Subscription,
 }
 
@@ -300,6 +309,9 @@ impl Workspace {
                         this.open_playlist(*origin, cx);
                     }
                     sidebar::SidebarEvent::CreatePlaylist => this.open_create_playlist(cx),
+                    sidebar::SidebarEvent::DeletePlaylist(playlist) => {
+                        this.open_delete_playlist(playlist.clone(), cx)
+                    }
                     sidebar::SidebarEvent::Failed(error) => {
                         this.last_error = Some(error.clone());
                         cx.notify();
@@ -410,6 +422,8 @@ impl Workspace {
             soloist_setup: None,
             create_playlist: None,
             create_playlist_opened: 0,
+            delete_playlist: None,
+            delete_playlist_opened: 0,
             last_error: None,
             action_notice: None,
             radio_request_id: 0,
@@ -594,6 +608,22 @@ impl Workspace {
             open.dialog.clone(),
             cx.listener(|this, _, _, cx| {
                 this.close_create_playlist(cx);
+            }),
+        ))
+    }
+
+    /// Asks before a playlist is deleted, in the same dimmed layer.
+    fn delete_playlist_layer(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let open = self.delete_playlist.as_ref()?;
+        Some(components::dialog_layer(
+            "delete-playlist-scrim",
+            ("delete-playlist-enter", "delete-playlist-dim"),
+            self.delete_playlist_opened,
+            window,
+            cx,
+            open.dialog.clone(),
+            cx.listener(|this, _, _, cx| {
+                this.close_delete_playlist(cx);
             }),
         ))
     }
@@ -797,6 +827,9 @@ impl Render for Workspace {
                 root.child(layer)
             })
             .when_some(self.create_playlist_layer(window, cx), |root, layer| {
+                root.child(layer)
+            })
+            .when_some(self.delete_playlist_layer(window, cx), |root, layer| {
                 root.child(layer)
             })
             .when_some(playback_help, |root, dialog| root.child(deferred(dialog)))

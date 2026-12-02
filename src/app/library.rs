@@ -534,6 +534,33 @@ impl Library {
         cx.notify();
     }
 
+    /// A playlist Spotify has taken out of the listener's library, gone from
+    /// the sidebar and, if it was pinned, from the pins.
+    pub(super) fn playlist_removed(&mut self, source_id: &str, cx: &mut Context<Self>) {
+        let gone = |playlist: &model::Playlist| playlist.source_id == source_id;
+        if let Some(pinned) = self.pinned_playlists.iter().find(|playlist| gone(playlist)) {
+            let playlist = pinned.clone();
+            self.pinned_playlists = self
+                .pinned_playlists
+                .iter()
+                .filter(|playlist| !gone(playlist))
+                .cloned()
+                .collect();
+            // Forget the pin on disk too, so it cannot come back.
+            self.backend.send(BackendCommand::SetPlaylistPinned {
+                playlist,
+                pinned: false,
+            });
+        }
+        self.playlists = self
+            .playlists
+            .iter()
+            .filter(|playlist| !gone(playlist))
+            .cloned()
+            .collect();
+        cx.notify();
+    }
+
     /// One more song in `playlist`, as the sidebar and lists count them.
     pub(super) fn playlist_grew(&mut self, playlist: &model::Playlist, cx: &mut Context<Self>) {
         let mut playlists = self.playlists.to_vec();

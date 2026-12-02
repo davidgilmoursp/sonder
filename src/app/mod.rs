@@ -374,6 +374,7 @@ mod chrome;
 mod components;
 mod create_playlist_dialog;
 mod credits_dialog;
+mod delete_playlist_dialog;
 mod events;
 mod fonts;
 mod icons;

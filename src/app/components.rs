@@ -447,6 +447,26 @@ pub(super) fn page_menu_item(
     glyph: CadenceIcon,
     label: impl Into<SharedString>,
 ) -> Stateful<Div> {
+    menu_row(palette, id, glyph, label, palette.text)
+}
+
+/// The same row for an action that removes something, in the warning colour.
+pub(super) fn danger_menu_item(
+    palette: CadencePalette,
+    id: impl Into<ElementId>,
+    glyph: CadenceIcon,
+    label: impl Into<SharedString>,
+) -> Stateful<Div> {
+    menu_row(palette, id, glyph, label, palette.danger)
+}
+
+fn menu_row(
+    palette: CadencePalette,
+    id: impl Into<ElementId>,
+    glyph: CadenceIcon,
+    label: impl Into<SharedString>,
+    colour: u32,
+) -> Stateful<Div> {
     button(palette, id)
         .w_full()
         .h_9()
@@ -455,9 +475,9 @@ pub(super) fn page_menu_item(
         .gap_2p5()
         .rounded_lg()
         .text_size(tokens::BODY_TEXT)
-        .text_color(rgb(palette.text))
+        .text_color(rgb(colour))
         .hover(|style| style.bg(rgb(palette.control_hover)))
-        .child(icon(glyph, tokens::MENU_ICON, palette.text))
+        .child(icon(glyph, tokens::MENU_ICON, colour))
         .child(label.into())
 }
 
@@ -1135,18 +1155,18 @@ pub(super) fn row_stripe(palette: CadencePalette) -> gpui_kit::Rgba {
     }
 }
 
-/// A lighter sibling of the selected fill, without an animated material pass.
-pub(super) fn hover_fill(selected: u32) -> u32 {
-    let lift = if ((selected >> 16) & 255) + ((selected >> 8) & 255) + (selected & 255) > 480 {
-        50
-    } else {
-        14
-    };
-    let channel = |shift: u32| {
-        let value = (selected >> shift) & 255u32;
-        value + (255 - value) * lift / 100
-    };
-    (channel(16) << 16) | (channel(8) << 8) | channel(0)
+/// The fill of a song row that is playing or under the pointer: a see-through
+/// wash of light on a dark page, or of shade on a light one, so the colour of
+/// the page and a cover's wash show through instead of a flat grey patch.
+pub(super) fn row_glass(palette: CadencePalette, selected: bool) -> gpui_kit::Rgba {
+    let surface = palette.surface;
+    let dark = ((surface >> 16) & 0xff) + ((surface >> 8) & 0xff) + (surface & 0xff) < 384;
+    match (dark, selected) {
+        (true, true) => gpui_kit::rgba(0xffffff1c),
+        (true, false) => gpui_kit::rgba(0xffffff12),
+        (false, true) => gpui_kit::rgba(0x00000017),
+        (false, false) => gpui_kit::rgba(0x0000000d),
+    }
 }
 
 #[cfg(test)]
@@ -1154,14 +1174,12 @@ mod hover_tests {
     use super::*;
 
     #[test]
-    fn hover_is_lighter_than_every_selected_colour_in_both_appearances() {
-        let luminance =
-            |rgb: u32| ((rgb >> 16) & 255) * 2126 + ((rgb >> 8) & 255) * 7152 + (rgb & 255) * 722;
-        for dark in [false, true] {
-            for colour in crate::storage::SelectionColor::ALL {
-                let selected = colour.fill(dark);
-                assert!(luminance(super::hover_fill(selected)) > luminance(selected));
-            }
+    fn a_selected_row_is_stronger_than_a_hovered_one_and_never_opaque() {
+        for palette in [CadencePalette::DARK, CadencePalette::LIGHT] {
+            let selected = row_glass(palette, true);
+            let hovered = row_glass(palette, false);
+            assert!(selected.a > hovered.a);
+            assert!(selected.a < 0.2, "a page must show through the row");
         }
     }
 

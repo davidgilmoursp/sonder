@@ -44,6 +44,19 @@ const MONTHS: &[Month] = &[
                 date: "Dec 2, 2026",
                 releases: &[
                     Release {
+                        version: "0.8.89",
+                        notes: &[
+                            Note(
+                                New,
+                                "Right-click a playlist in the sidebar to delete it, or to remove one you only follow. It asks first. If you signed in before 0.8.86, sign out and back in once to allow it.",
+                            ),
+                            Note(
+                                Better,
+                                "The playing song and the song under your pointer use a see-through wash instead of a flat grey, so the page colour shows through.",
+                            ),
+                        ],
+                    },
+                    Release {
                         version: "0.8.88",
                         notes: &[
                             Note(

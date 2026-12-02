@@ -11,6 +11,8 @@ pub(super) enum SidebarEvent {
     },
     /// The dashed button shown while there are no playlists.
     CreatePlaylist,
+    /// "Delete playlist" was chosen in a playlist's right-click menu.
+    DeletePlaylist(model::Playlist),
 }
 
 /// A library route the rail links to.
@@ -131,6 +133,8 @@ pub(super) struct Sidebar {
     pinned_count: usize,
     playlist_scroll: gpui_kit::UniformListScrollHandle,
     active_playlist: Option<String>,
+    /// The playlist whose right-click menu is open, and where it was opened.
+    playlist_menu: Option<(model::Playlist, gpui_kit::Point<Pixels>)>,
     reorder_generation: usize,
     reorder_position: usize,
     reorder_destination: usize,
@@ -188,6 +192,7 @@ impl Sidebar {
             pinned_count: 0,
             playlist_scroll: gpui_kit::UniformListScrollHandle::new(),
             active_playlist: None,
+            playlist_menu: None,
             reorder_generation: 0,
             reorder_position: 0,
             reorder_destination: 0,
@@ -392,6 +397,15 @@ impl Sidebar {
             self.compact_layout = compact;
             cx.notify();
         }
+    }
+
+    /// Takes down an open playlist menu. Reports whether there was one.
+    pub(super) fn close_playlist_menu(&mut self, cx: &mut Context<Self>) -> bool {
+        let open = self.playlist_menu.take().is_some();
+        if open {
+            cx.notify();
+        }
+        open
     }
 
     pub(super) fn set_collapsed(&mut self, collapsed: bool, cx: &mut Context<Self>) {
@@ -782,6 +796,7 @@ impl Sidebar {
                                 let index = order[position];
                                 playlists.get(index).cloned().map(|playlist| {
                                     let selected_playlist = playlist.clone();
+                                    let menu_playlist = playlist.clone();
                                     let label = playlist.name.clone();
                                     let selected = active_playlist.as_deref()
                                         == Some(playlist.source_id.as_str());
@@ -863,6 +878,20 @@ impl Sidebar {
                                         );
                                         cx.notify();
                                     }))
+                                    .when(
+                                        menu_playlist.provider == model::Provider::Spotify,
+                                        |row| {
+                                            row.on_mouse_down(
+                                                gpui_kit::MouseButton::Right,
+                                                cx.listener(move |this, event: &gpui_kit::MouseDownEvent, _, cx| {
+                                                    cx.stop_propagation();
+                                                    this.playlist_menu =
+                                                        Some((menu_playlist.clone(), event.position));
+                                                    cx.notify();
+                                                }),
+                                            )
+                                        },
+                                    )
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         if let Some(position) =
                                             this.playlist_order.iter().position(|id| *id == index)
@@ -1045,6 +1074,51 @@ impl Sidebar {
                 this.set_collapsed(collapsed, cx);
             }));
 
+        let me = services::AppServices::session(cx)
+            .read(cx)
+            .profile()
+            .map(|profile| profile.display_name.clone());
+        let playlist_menu = self.playlist_menu.clone().map(|(playlist, position)| {
+            let own = me
+                .as_ref()
+                .is_none_or(|me| playlist.owner == *me || playlist.owner == "You");
+            deferred(
+                anchored()
+                    .position(position)
+                    .anchor(Anchor::TopLeft)
+                    .snap_to_window_with_margin(px(8.))
+                    .child(
+                        components::solid_menu_surface(palette)
+                            .id("sidebar-playlist-menu")
+                            .test_support()
+                            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                                this.playlist_menu = None;
+                                cx.notify();
+                            }))
+                            .child(
+                                components::danger_menu_item(
+                                    palette,
+                                    "sidebar-playlist-delete",
+                                    CadenceIcon::Trash,
+                                    if own {
+                                        "Delete playlist"
+                                    } else {
+                                        "Remove from library"
+                                    },
+                                )
+                                .test_support()
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        this.playlist_menu = None;
+                                        cx.emit(SidebarEvent::DeletePlaylist(playlist.clone()));
+                                        cx.notify();
+                                    },
+                                )),
+                            ),
+                    ),
+            )
+        });
+
         div()
             .w(shown_width)
             .h_full()
@@ -1117,6 +1191,7 @@ impl Sidebar {
                     ))
                     .child(whats_new_footer),
             )
+            .children(playlist_menu)
     }
 }
 

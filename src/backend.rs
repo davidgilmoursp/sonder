@@ -492,6 +492,12 @@ pub enum BackendCommand {
         track_id: String,
         respond: Reply<()>,
     },
+    /// Deletes one of the listener's playlists, or takes one they follow out
+    /// of their library.
+    DeletePlaylist {
+        playlist_id: String,
+        respond: Reply<()>,
+    },
     Resume,
     Pause,
     /// Connects playback again with the saved sign-in.
@@ -1745,6 +1751,29 @@ impl Worker {
                         spotify.add_to_playlist(&playlist_id, &track_id),
                     )
                     .await;
+                    let _ = respond.send(result);
+                });
+                Ok(())
+            }
+            BackendCommand::DeletePlaylist {
+                playlist_id,
+                respond,
+            } => {
+                let spotify = self.spotify.clone();
+                let store = self.store.clone();
+                // A write: it finishes even if the dialog is closed meanwhile.
+                tokio::spawn(async move {
+                    let result = run_with_timeout(
+                        CATALOG_TIMEOUT_SECONDS,
+                        "Deleting the Spotify playlist",
+                        spotify.delete_playlist(&playlist_id),
+                    )
+                    .await;
+                    if result.is_ok() {
+                        // The saved library still lists it, and would bring it
+                        // back at the next start until Spotify is asked again.
+                        let _ = store.clear_library_cache().await;
+                    }
                     let _ = respond.send(result);
                 });
                 Ok(())

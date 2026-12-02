@@ -894,6 +894,115 @@ fn library_with_a_playlist(fixture: &mut Fixture) {
     });
 }
 
+fn right_click_sidebar_playlist(fixture: &mut Fixture, index: usize) {
+    let position = fixture.update(|window, _| {
+        let bounds = window.find(("sidebar-playlist", index)).bounds();
+        bounds.center()
+    });
+    for press in [true, false] {
+        fixture.update(|window, cx| {
+            let input = if press {
+                MouseDownEvent {
+                    button: MouseButton::Right,
+                    position,
+                    modifiers: Default::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }
+                .to_platform_input()
+            } else {
+                MouseUpEvent {
+                    button: MouseButton::Right,
+                    position,
+                    modifiers: Default::default(),
+                    click_count: 1,
+                }
+                .to_platform_input()
+            };
+            window.dispatch_event(input, cx);
+        });
+    }
+}
+
+#[test]
+fn deleting_a_playlist_from_the_sidebar_asks_first_and_then_removes_it() {
+    let mut fixture = Fixture::new(false);
+    library_with_a_playlist(&mut fixture);
+    fixture.update(|_, _| {});
+    fixture.update(|window, _| assert!(window.try_find("sidebar-playlist-menu").is_none()));
+
+    right_click_sidebar_playlist(&mut fixture, 0);
+    fixture.update(|window, _| {
+        assert!(window.try_find("sidebar-playlist-menu").is_some());
+        assert!(window.try_find("sidebar-playlist-delete").is_some());
+    });
+    // Choosing it asks, and Spotify hears nothing yet.
+    fixture.update(|window, cx| window.click("sidebar-playlist-delete", cx));
+    fixture.update(|window, _| {
+        assert!(window.try_find("sidebar-playlist-menu").is_none());
+        assert!(window.try_find("delete-playlist-card").is_some());
+    });
+    fixture.no_commands();
+
+    // Cancelling leaves everything as it was.
+    fixture.update(|window, cx| window.click("delete-playlist-cancel", cx));
+    fixture.update(|window, _| assert!(window.try_find("delete-playlist-card").is_none()));
+    fixture.no_commands();
+
+    right_click_sidebar_playlist(&mut fixture, 0);
+    fixture.update(|window, cx| window.click("sidebar-playlist-delete", cx));
+    fixture.update(|window, cx| window.click("delete-playlist-confirm", cx));
+    let BackendCommand::DeletePlaylist {
+        playlist_id,
+        respond,
+    } = fixture.backend.commands.try_recv().unwrap()
+    else {
+        panic!("expected the playlist to be deleted")
+    };
+    assert_eq!(playlist_id, "large-playlist");
+    respond.send(Ok(())).unwrap();
+    fixture.update(|_, _| {});
+    fixture.update(|window, cx| {
+        assert!(window.try_find("delete-playlist-card").is_none());
+        assert!(window.try_find(("sidebar-playlist", 0usize)).is_none());
+        assert!(
+            services::AppServices::library(cx)
+                .read(cx)
+                .playlists()
+                .is_empty()
+        );
+    });
+}
+
+#[test]
+fn a_failed_delete_says_why_and_keeps_the_playlist() {
+    let mut fixture = Fixture::new(false);
+    library_with_a_playlist(&mut fixture);
+    fixture.update(|_, _| {});
+    right_click_sidebar_playlist(&mut fixture, 0);
+    fixture.update(|window, cx| window.click("sidebar-playlist-delete", cx));
+    fixture.update(|window, cx| window.click("delete-playlist-confirm", cx));
+    let BackendCommand::DeletePlaylist { respond, .. } =
+        fixture.backend.commands.try_recv().unwrap()
+    else {
+        panic!("expected the playlist to be deleted")
+    };
+    respond
+        .send(Err(anyhow::anyhow!("Spotify said no")))
+        .unwrap();
+    fixture.update(|_, _| {});
+    fixture.update(|window, cx| {
+        assert!(window.try_find("delete-playlist-error").is_some());
+        assert_eq!(
+            services::AppServices::library(cx)
+                .read(cx)
+                .playlists()
+                .len(),
+            1
+        );
+    });
+}
+
 #[test]
 fn a_song_menu_lists_my_playlists_beside_it_and_adds_to_the_one_chosen() {
     let mut fixture = Fixture::new(false);
