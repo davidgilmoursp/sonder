@@ -1430,6 +1430,7 @@ pub(super) struct AlbumPage {
     track_list: Entity<TrackList>,
     /// The page's scroll position: the header and songs scroll together.
     rows: track_list::PageRows,
+    more: MoreMenu,
     /// Only present while a review is open, so it costs nothing at rest.
     review: Option<Entity<review::ReviewList>>,
     review_subscriptions: Vec<Subscription>,
@@ -1454,6 +1455,7 @@ impl AlbumPage {
             request: None,
             player: services::AppServices::player(cx),
             image_cache: services::AppServices::image_cache(cx),
+            more: MoreMenu::default(),
             review: None,
             review_subscriptions: Vec::new(),
             rows: track_list::PageRows::new(cx, |_, _| {}),
@@ -1466,6 +1468,7 @@ impl AlbumPage {
 
     /// Takes down any open row menu, for a route change no click drove.
     pub(super) fn close_menus(&mut self, cx: &mut Context<Self>) {
+        self.more.close();
         self.track_list.update(cx, |list, cx| list.close_menu(cx));
     }
 
@@ -2198,10 +2201,11 @@ impl PlaylistPage {
                     .child(
                         div()
                             .flex()
-                            .gap_2()
+                            .items_center()
+                            .gap_3()
                             .mt_2()
                             .child(
-                                components::pill(palette, "playlist-play", "Play", true)
+                                components::play_circle(palette, "playlist-play")
                                     .test_support()
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.play(&playback_tracks, cx);
@@ -2801,6 +2805,58 @@ impl AlbumPage {
         // Queueing goes after the current song, so it needs one.
         let can_queue = !tracks.is_empty() && self.player.read(cx).now_playing().is_some();
         let playback_tracks = tracks;
+        let mut items = Vec::new();
+        if can_queue {
+            let tracks = playback_tracks.clone();
+            items.push(
+                components::page_menu_item(
+                    palette,
+                    "album-queue",
+                    CadenceIcon::Queue,
+                    "Add to queue",
+                )
+                .test_support()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.more.close();
+                    this.queue(&tracks, cx);
+                    cx.notify();
+                }))
+                .into_any_element(),
+            );
+        }
+        if can_review {
+            items.push(
+                components::page_menu_item(
+                    palette,
+                    "album-review",
+                    CadenceIcon::Star,
+                    review_label,
+                )
+                .test_support()
+                .when(reviewing, |item| item.text_color(rgb(palette.link)))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.more.close();
+                    this.toggle_review(window, cx);
+                    cx.notify();
+                }))
+                .into_any_element(),
+            );
+        }
+        let more = more_dropdown(
+            palette,
+            "album-more",
+            &self.more,
+            items,
+            cx.listener(|this, _, _, cx| {
+                this.more.toggle();
+                cx.notify();
+            }),
+            cx.listener(|this, _, _, cx| {
+                this.more.dismiss();
+                cx.notify();
+            }),
+            cx,
+        );
         page_header()
             .child(detail_cover(
                 palette,
@@ -2822,11 +2878,10 @@ impl AlbumPage {
                     .child(
                         div()
                             .flex()
-                            .flex_wrap()
                             .items_center()
-                            .gap_2()
+                            .gap_3()
                             .child(
-                                components::pill(palette, "album-play", "Play", true)
+                                components::play_circle(palette, "album-play")
                                     .test_support()
                                     .on_click({
                                         let tracks = playback_tracks.clone();
@@ -2835,28 +2890,7 @@ impl AlbumPage {
                                         })
                                     }),
                             )
-                            .when(can_queue, |row| {
-                                row.child(
-                                    components::pill(palette, "album-queue", "Add to queue", false)
-                                        .test_support()
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.queue(&playback_tracks, cx);
-                                        })),
-                                )
-                            })
-                            .when(can_review, |row| {
-                                row.child(
-                                    components::pill(palette, "album-review", review_label, false)
-                                        .test_support()
-                                        .when(reviewing, |pill| {
-                                            pill.bg(rgb(palette.link))
-                                                .text_color(rgb(palette.on_accent))
-                                        })
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.toggle_review(window, cx);
-                                        })),
-                                )
-                            }),
+                            .when(can_queue || can_review, |row| row.child(more)),
                     ),
             )
     }
@@ -3024,6 +3058,91 @@ fn cover_tint(
     })
 }
 
+/// Whether a page's "…" menu is open.
+#[derive(Default)]
+struct MoreMenu {
+    open: bool,
+    /// Counts openings, so each one animates in afresh.
+    opened: usize,
+    /// When a press outside the menu last closed it. The button's own click
+    /// lands just after, and must not open the menu again.
+    dismissed_at: Option<std::time::Instant>,
+}
+
+impl MoreMenu {
+    fn toggle(&mut self) {
+        let just_dismissed = self
+            .dismissed_at
+            .take()
+            .is_some_and(|at| at.elapsed() < Duration::from_millis(300));
+        if self.open {
+            self.open = false;
+        } else if !just_dismissed {
+            self.open = true;
+            self.opened = self.opened.wrapping_add(1);
+        }
+    }
+
+    fn dismiss(&mut self) {
+        if self.open {
+            self.dismissed_at = Some(std::time::Instant::now());
+            self.open = false;
+        }
+    }
+
+    fn close(&mut self) {
+        self.open = false;
+    }
+}
+
+/// The "…" button with its menu hanging from the button's left edge. The menu
+/// is deferred so the rows below never paint over it.
+fn more_dropdown(
+    palette: CadencePalette,
+    id: &'static str,
+    state: &MoreMenu,
+    items: Vec<AnyElement>,
+    on_toggle: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
+    on_dismiss: impl Fn(&gpui_kit::MouseDownEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Div {
+    // The button is 40px tall; the menu clears it by 6px.
+    const BELOW_BUTTON: f32 = 46.;
+    let wrapper = div().relative().flex_none().child(
+        components::more_button(palette, id, state.open)
+            .test_support()
+            .on_click(on_toggle),
+    );
+    if !state.open {
+        return wrapper;
+    }
+    let menu = components::solid_menu_surface(palette)
+        .id(SharedString::from(format!("{id}-menu")))
+        .test_support()
+        .absolute()
+        .left_0()
+        .top(px(BELOW_BUTTON))
+        .gap_0p5()
+        .on_mouse_down_out(on_dismiss)
+        .children(items);
+    // Fades in and settles down from 4px above, so it reads as coming from
+    // the button.
+    let menu = if cx.reduce_motion() {
+        menu.into_any_element()
+    } else {
+        menu.with_animation(
+            (id, state.opened),
+            Animation::new(Duration::from_millis(160)).with_easing(ease_out_quint()),
+            |menu, progress| {
+                menu.opacity(progress)
+                    .top(px(BELOW_BUTTON - 4. * (1. - progress)))
+            },
+        )
+        .into_any_element()
+    };
+    wrapper.child(deferred(menu).with_priority(1))
+}
+
 /// The cover at the head of an album or playlist page, lifted off the page by
 /// a soft shadow.
 fn detail_cover(
@@ -3032,15 +3151,35 @@ fn detail_cover(
     url: Option<&str>,
     fallback: CadenceIcon,
 ) -> Div {
+    let radius = tokens::ALBUM_ARTWORK.radius;
+    // Black reads far heavier on a light page, so it is eased there; the
+    // pale lift behind the cover only helps on a dark one.
+    let dark = {
+        let surface = palette.surface;
+        ((surface >> 16) & 0xff) + ((surface >> 8) & 0xff) + (surface & 0xff) < 384
+    };
+    let layer = |y: f32, blur: f32, alpha: u32| {
+        let alpha = if dark { alpha } else { alpha * 2 / 5 };
+        gpui_kit::BoxShadow::new(px(0.), px(y), gpui_kit::rgba(alpha).into()).blur_radius(px(blur))
+    };
+    let mut shadows = vec![
+        layer(1., 2., 0x00000040),
+        layer(8., 16., 0x00000040),
+        layer(24., 48., 0x00000055),
+    ];
+    if dark {
+        shadows.push(
+            gpui_kit::BoxShadow::new(px(0.), px(0.), gpui_kit::rgba(0xffffff22).into())
+                .blur_radius(px(120.)),
+        );
+    }
     div()
+        .relative()
         .flex_none()
-        .rounded(tokens::ALBUM_ARTWORK.radius)
-        .shadow(vec![
-            gpui_kit::BoxShadow::new(px(0.), px(10.), gpui_kit::rgba(0x00000055).into())
-                .blur_radius(px(24.)),
-            gpui_kit::BoxShadow::new(px(0.), px(2.), gpui_kit::rgba(0x00000033).into())
-                .blur_radius(px(6.)),
-        ])
+        .rounded(radius)
+        // A tight shadow where the cover meets the page, a mid one for lift
+        // and a wide soft one for depth, rather than a single smudge.
+        .shadow(shadows)
         .child(components::artwork(
             palette,
             cache,
@@ -3048,6 +3187,17 @@ fn detail_cover(
             tokens::ALBUM_ARTWORK,
             fallback,
         ))
+        // A faint ring keeps a dark cover from melting into the page.
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .rounded(radius)
+                .border_1()
+                .border_color(gpui_kit::rgba(0xffffff1f)),
+        )
 }
 
 fn page_header() -> Div {

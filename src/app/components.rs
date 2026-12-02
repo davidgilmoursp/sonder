@@ -405,6 +405,62 @@ pub(super) fn menu_item(
         .child(label)
 }
 
+/// The round Play button an album or playlist page opens with.
+pub(super) fn play_circle(palette: CadencePalette, id: impl Into<ElementId>) -> Stateful<Div> {
+    filled_button(palette, id)
+        .size_12()
+        .flex_none()
+        .rounded_full()
+        .bg(rgb(palette.text_primary))
+        .hover(|style| style.bg(rgb(palette.accent_hover)))
+        .child(icon(CadenceIcon::Play, Rems(1.25), palette.surface))
+}
+
+/// The "…" beside it, which opens the page's other actions. It stays lit
+/// while its menu is open.
+pub(super) fn more_button(
+    palette: CadencePalette,
+    id: impl Into<ElementId>,
+    open: bool,
+) -> Stateful<Div> {
+    filled_button(palette, id)
+        .size_10()
+        .flex_none()
+        .rounded_full()
+        .bg(rgb(if open {
+            palette.control_hover
+        } else {
+            palette.control
+        }))
+        .hover(|style| style.bg(rgb(palette.control_hover)))
+        .child(icon(
+            CadenceIcon::More,
+            tokens::CONTROL_ICON,
+            palette.text_primary,
+        ))
+}
+
+/// A row in a page's "…" menu, laid out like the rows of a song's menu.
+pub(super) fn page_menu_item(
+    palette: CadencePalette,
+    id: impl Into<ElementId>,
+    glyph: CadenceIcon,
+    label: impl Into<SharedString>,
+) -> Stateful<Div> {
+    button(palette, id)
+        .w_full()
+        .h_9()
+        .px_3()
+        .justify_start()
+        .gap_2p5()
+        .rounded_lg()
+        .text_size(tokens::BODY_TEXT)
+        .text_color(rgb(palette.text))
+        .hover(|style| style.bg(rgb(palette.control_hover)))
+        .child(icon(glyph, tokens::MENU_ICON, palette.text))
+        .child(label.into())
+}
+
 pub(super) fn text_menu_item(
     palette: CadencePalette,
     id: impl Into<ElementId>,

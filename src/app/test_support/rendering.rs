@@ -26,6 +26,7 @@ enum Scene {
     SettingsVisual,
     AlbumLoading,
     AlbumReview,
+    AlbumMore,
     PlaylistTail,
     ReadmeGlaive,
     ReadmeGlaiveDocked,
@@ -115,6 +116,7 @@ fn scenes() -> Vec<(&'static str, Scene)> {
         ("settings-visual", Scene::SettingsVisual),
         ("album-loading", Scene::AlbumLoading),
         ("album-review", Scene::AlbumReview),
+        ("album-more", Scene::AlbumMore),
         ("playlist-tail", Scene::PlaylistTail),
         ("artist-zoom-large", Scene::ArtistZoomLarge),
         ("artist-account-menu", Scene::ArtistMenu),
@@ -338,7 +340,7 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
                 }
                 Scene::ArtistLoading => workspace.open_artist(model::ArtistRef { name: "Artist".into(), source_id: Some("loading".into()), spotify_uri: None }, Route::LikedSongs, cx),
                 Scene::AlbumLoading => workspace.open_album(model::AlbumRef { name: "Blue hours".into(), source_id: Some("blue-album".into()), ..Default::default() }, Route::LikedSongs, cx),
-                Scene::AlbumTint | Scene::AlbumReview | Scene::AlbumNoGradient | Scene::AlbumNoStripes | Scene::AlbumScrolled => {
+                Scene::AlbumTint | Scene::AlbumReview | Scene::AlbumMore | Scene::AlbumNoGradient | Scene::AlbumNoStripes | Scene::AlbumScrolled => {
                     if matches!(scene, Scene::AlbumNoGradient) {
                         services::AppServices::set_cover_gradient(false, cx);
                     }
@@ -649,8 +651,20 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
     // Requests a scene leaves unanswered, kept so their replies stay pending.
     let mut held_commands = Vec::new();
     match scene {
+        Scene::AlbumMore => {
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.click("album-more", cx)
+            })
+            .unwrap();
+            settle(&mut cx, handle.into());
+        }
         Scene::AlbumReview => {
             // Two tracks locked in, the third open with a rating chosen.
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.click("album-more", cx)
+            })
+            .unwrap();
+            settle(&mut cx, handle.into());
             cx.update_window(handle.into(), |_, window, cx| {
                 window.click("album-review", cx)
             })
@@ -1550,6 +1564,13 @@ pub(crate) fn run() {
             (
                 "album-light",
                 Scene::AlbumTint,
+                1280.,
+                ThemePreference::Light,
+            ),
+            ("album-more", Scene::AlbumMore, 1280., ThemePreference::Dark),
+            (
+                "album-more-light",
+                Scene::AlbumMore,
                 1280.,
                 ThemePreference::Light,
             ),

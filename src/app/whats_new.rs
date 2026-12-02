@@ -42,27 +42,42 @@ const MONTHS: &[Month] = &[
         days: &[
             Day {
                 date: "Dec 2, 2026",
-                releases: &[Release {
-                    version: "0.8.87",
-                    notes: &[
-                        Note(
-                            New,
-                            "Right-click a song, then Add to playlist, and pick one of your playlists from the list beside the menu. A note at the top says it was added.",
-                        ),
-                        Note(
-                            New,
-                            "Settings, Appearance: turn the cover gradient on albums and playlists off, and turn striped song lists on or off. Both are on by default.",
-                        ),
-                        Note(
-                            Better,
-                            "Albums, playlists, Liked Songs and Local Files now scroll as one page, with the cover and title scrolling away with the songs, instead of the song list scrolling in a box of its own.",
-                        ),
-                        Note(
-                            Better,
-                            "Song rows are clear instead of solid, so the cover colour shows through them. Every other row has a faint band.",
-                        ),
-                    ],
-                }],
+                releases: &[
+                    Release {
+                        version: "0.8.88",
+                        notes: &[
+                            Note(
+                                Better,
+                                "Album and playlist pages open with a round Play button. On albums, a ... button beside it holds Add to queue and Review album.",
+                            ),
+                            Note(
+                                Better,
+                                "Covers have a faint edge so dark ones stand out, and a softer layered shadow.",
+                            ),
+                        ],
+                    },
+                    Release {
+                        version: "0.8.87",
+                        notes: &[
+                            Note(
+                                New,
+                                "Right-click a song, then Add to playlist, and pick one of your playlists from the list beside the menu. A note at the top says it was added.",
+                            ),
+                            Note(
+                                New,
+                                "Settings, Appearance: turn the cover gradient on albums and playlists off, and turn striped song lists on or off. Both are on by default.",
+                            ),
+                            Note(
+                                Better,
+                                "Albums, playlists, Liked Songs and Local Files now scroll as one page, with the cover and title scrolling away with the songs, instead of the song list scrolling in a box of its own.",
+                            ),
+                            Note(
+                                Better,
+                                "Song rows are clear instead of solid, so the cover colour shows through them. Every other row has a faint band.",
+                            ),
+                        ],
+                    },
+                ],
             },
             Day {
                 date: "Dec 1, 2026",

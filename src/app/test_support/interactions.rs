@@ -1219,6 +1219,7 @@ fn album_review_unlocks_one_track_at_a_time_and_copies_the_result() {
         fixture.cx.advance_clock(Duration::from_millis(400));
         fixture.update(|_, _| {});
     };
+    fixture.update(|window, cx| window.click("album-more", cx));
     fixture.update(|window, cx| window.click("album-review", cx));
     settle(&mut fixture);
     assert!(matches!(
@@ -1333,6 +1334,7 @@ fn album_review_unlocks_one_track_at_a_time_and_copies_the_result() {
 #[test]
 fn a_finished_review_copies_a_png_to_the_clipboard() {
     let mut fixture = open_review_album(2);
+    fixture.update(|window, cx| window.click("album-more", cx));
     fixture.update(|window, cx| window.click("album-review", cx));
     for stars in ["4", "5"] {
         hear_review_track(&mut fixture);
@@ -1362,6 +1364,7 @@ fn a_finished_review_copies_a_png_to_the_clipboard() {
 #[test]
 fn locked_review_rows_do_not_play_and_leaving_the_album_ends_the_review() {
     let mut fixture = open_review_album(3);
+    fixture.update(|window, cx| window.click("album-more", cx));
     fixture.update(|window, cx| window.click("album-review", cx));
     let _ = fixture.backend.commands.try_recv();
     fixture.update(|window, cx| window.double_click(("review-row", 2usize), cx));
@@ -1371,6 +1374,7 @@ fn locked_review_rows_do_not_play_and_leaving_the_album_ends_the_review() {
         fixture.backend.commands.try_recv().unwrap(),
         BackendCommand::PlayContext { index: 0, .. }
     ));
+    fixture.update(|window, cx| window.click("album-more", cx));
     fixture.update(|window, cx| window.click("album-review", cx));
     fixture.update(|window, _| assert!(window.try_find("review-list").is_none()));
 }
@@ -4683,6 +4687,7 @@ fn an_album_queues_whole_after_the_current_song() {
         .unwrap();
     fixture.update(|_, _| {});
 
+    fixture.update(|window, cx| window.click("album-more", cx));
     fixture.update(|window, cx| window.click("album-queue", cx));
     let BackendCommand::PlayNextMany(tracks) = fixture.backend.commands.try_recv().unwrap() else {
         panic!("expected the album to be queued")
@@ -4690,6 +4695,45 @@ fn an_album_queues_whole_after_the_current_song() {
     assert_eq!(tracks.len(), 3);
     assert_eq!(tracks[0].source_id, track(0).source_id);
     assert_eq!(tracks[2].source_id, track(2).source_id);
+}
+
+#[test]
+fn an_albums_more_menu_opens_from_its_button_and_closes_on_an_outside_press_or_the_button() {
+    let mut fixture = Fixture::new(false);
+    fixture.play(credited_track());
+    fixture.no_commands();
+    fixture.update(|window, cx| window.click("player-title", cx));
+    let BackendCommand::LoadAlbum { respond, .. } = fixture.backend.commands.try_recv().unwrap()
+    else {
+        panic!("expected an album request")
+    };
+    let album = crate::app::test_support::gallery_results().albums.remove(0);
+    respond.send(Ok((album, vec![track(0), track(1)]))).unwrap();
+    fixture.update(|_, _| {});
+
+    // At rest only the Play circle and the "…" show.
+    fixture.update(|window, _| {
+        assert!(window.try_find("album-play").is_some());
+        assert!(window.try_find("album-more").is_some());
+        assert!(window.try_find("album-queue").is_none());
+    });
+    fixture.update(|window, cx| window.click("album-more", cx));
+    fixture.update(|window, _| {
+        assert!(window.try_find("album-queue").is_some());
+        assert!(window.try_find("album-review").is_some());
+        // The menu hangs below its button, with a gap between them.
+        let button = window.find("album-more").bounds();
+        let menu = window.find("album-more-menu").bounds();
+        assert!(menu.top() > button.bottom());
+        assert_eq!(menu.left(), button.left());
+    });
+    // The button closes it again.
+    fixture.update(|window, cx| window.click("album-more", cx));
+    fixture.update(|window, _| assert!(window.try_find("album-queue").is_none()));
+    // A press elsewhere closes it too.
+    fixture.update(|window, cx| window.click("album-more", cx));
+    fixture.update(|window, cx| window.click("album-play", cx));
+    fixture.update(|window, _| assert!(window.try_find("album-queue").is_none()));
 }
 
 #[test]
