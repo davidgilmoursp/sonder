@@ -44,6 +44,13 @@ const MONTHS: &[Month] = &[
                 date: "Dec 2, 2026",
                 releases: &[
                     Release {
+                        version: "0.8.90",
+                        notes: &[Note(
+                            Fixed,
+                            "The pale glow behind album covers drew visible rings instead of a smooth fade, so it is gone. The cover keeps its layered shadow.",
+                        )],
+                    },
+                    Release {
                         version: "0.8.89",
                         notes: &[
                             Note(

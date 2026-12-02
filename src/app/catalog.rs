@@ -3152,8 +3152,7 @@ fn detail_cover(
     fallback: CadenceIcon,
 ) -> Div {
     let radius = tokens::ALBUM_ARTWORK.radius;
-    // Black reads far heavier on a light page, so it is eased there; the
-    // pale lift behind the cover only helps on a dark one.
+    // Black reads far heavier on a light page, so it is eased there.
     let dark = {
         let surface = palette.surface;
         ((surface >> 16) & 0xff) + ((surface >> 8) & 0xff) + (surface & 0xff) < 384
@@ -3162,17 +3161,13 @@ fn detail_cover(
         let alpha = if dark { alpha } else { alpha * 2 / 5 };
         gpui_kit::BoxShadow::new(px(0.), px(y), gpui_kit::rgba(alpha).into()).blur_radius(px(blur))
     };
-    let mut shadows = vec![
+    // No pale glow behind the cover: spread this wide and this faint, a screen
+    // has too few brightness steps to draw it, and it shows as rings.
+    let shadows = vec![
         layer(1., 2., 0x00000040),
         layer(8., 16., 0x00000040),
         layer(24., 48., 0x00000055),
     ];
-    if dark {
-        shadows.push(
-            gpui_kit::BoxShadow::new(px(0.), px(0.), gpui_kit::rgba(0xffffff22).into())
-                .blur_radius(px(120.)),
-        );
-    }
     div()
         .relative()
         .flex_none()
