@@ -445,7 +445,6 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
                         releases.send(Err(model::HomePermissionMissing.into())).unwrap();
                     } else {
                         releases.send(Ok(super::gallery_results().albums.into_iter().take(5).map(|mut album| { album.release_date = Some("2026-11-07".into()); album }).collect())).unwrap();
-                        let results = super::gallery_results();
                         respond.send(Ok(model::HomeData {
                             artists: (0..7).map(|index| model::Artist { genres: Vec::new(),
                                 provider: model::Provider::Spotify,
@@ -454,7 +453,6 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
                                 name: ["glaive", "Glass Animals", "Glasser", "Gladys Knight", "Glass Beams", "Glaive Jr", "Glasvegas"][index].into(),
                                 artwork_url: None,
                             }).collect(),
-                            tracks: results.tracks,
                         })).unwrap();
                         // The all-time chart, in another order, so some artists rise and some fall.
                         let all_time: Vec<model::Artist> = [1, 0, 4, 2, 3, 6, 5].into_iter().map(|index: usize| model::Artist { genres: Vec::new(),

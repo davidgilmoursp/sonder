@@ -49,7 +49,9 @@ const DISCOVER_CACHE_SECONDS: u64 = 3 * 24 * 60 * 60;
 /// How many "not for me" answers are remembered.
 const DISMISSED_KEPT: usize = 200;
 const DISMISSED_KEY: &str = "discover-dismissed";
-const LIBRARY_TIMEOUT_SECONDS: u64 = 60;
+/// A very large library is a long paced walk, so a reload gets as long as the
+/// first load does.
+const LIBRARY_TIMEOUT_SECONDS: u64 = 900;
 const COMMAND_CAPACITY: usize = 256;
 const CONTROL_CAPACITY: usize = 8;
 const PLAYED_TRACK_WINDOW: usize = 50;
@@ -284,16 +286,19 @@ pub enum LibraryReload {
 }
 
 impl LibraryFingerprint {
-    fn new(liked: &(Vec<Track>, u32), playlists: &(Vec<(Playlist, String)>, u32)) -> Self {
+    fn new(
+        liked: &crate::spotify::Head<Track>,
+        playlists: &crate::spotify::Head<(Playlist, String)>,
+    ) -> Self {
         Self {
             liked_head: liked
-                .0
+                .items
                 .iter()
                 .map(|track| track.source_id.clone())
                 .collect(),
-            liked_total: liked.1,
+            liked_total: liked.total,
             playlist_head: playlists
-                .0
+                .items
                 .iter()
                 .map(|(playlist, snapshot)| {
                     (
@@ -303,7 +308,7 @@ impl LibraryFingerprint {
                     )
                 })
                 .collect(),
-            playlist_total: playlists.1,
+            playlist_total: playlists.total,
         }
     }
 }
@@ -2017,7 +2022,7 @@ impl Worker {
         self.catalog.reload = Some(tokio::spawn(async move {
             let loaded =
                 run_with_timeout(LIBRARY_TIMEOUT_SECONDS, "Spotify library request", async {
-                    probe_and_load_library(&spotify, &fingerprint).await
+                    probe_and_load_library(&spotify, &store, &fingerprint).await
                 })
                 .await;
             // Keep the on-disk copy in step so the next launch paints
@@ -4279,10 +4284,6 @@ where
     }
 }
 
-async fn load_library(spotify: &Spotify) -> Result<(Vec<Track>, Vec<Playlist>)> {
-    tokio::try_join!(spotify.liked_tracks(), spotify.playlists())
-}
-
 /// What a probed load found. `Changed` hands the caller the fingerprint to
 /// commit, which must only happen once the contents are safely persisted: a
 /// committed fingerprint over unpersisted contents would answer Unchanged
@@ -4299,22 +4300,56 @@ enum ProbedLibrary {
 /// reload, the answer is two requests instead of a full paginated walk.
 async fn probe_and_load_library(
     spotify: &Spotify,
+    store: &BlockingStore,
     fingerprint: &SharedFingerprint,
 ) -> Result<ProbedLibrary> {
     let (liked, playlists) =
         tokio::try_join!(spotify.liked_tracks_head(), spotify.playlists_head())?;
     let current = LibraryFingerprint::new(&liked, &playlists);
-    let unchanged = fingerprint
+    let prior = fingerprint
         .lock()
         .expect("library fingerprint lock")
-        .as_ref()
-        == Some(&current);
-    if unchanged {
+        .clone();
+    if prior.as_ref() == Some(&current) {
         return Ok(ProbedLibrary::Unchanged);
     }
-    let contents = load_library(spotify).await?;
+    // Only the collection that changed is walked again; the other one is what
+    // was saved, which the prior fingerprint says is still current.
+    let saved = match &prior {
+        Some(_) => store.cached_library().await.ok(),
+        None => None,
+    };
+    let liked_same = prior.as_ref().is_some_and(|prior| {
+        prior.liked_head == current.liked_head && prior.liked_total == current.liked_total
+    });
+    let playlists_same = prior.as_ref().is_some_and(|prior| {
+        prior.playlist_head == current.playlist_head
+            && prior.playlist_total == current.playlist_total
+    });
+    let kept_liked = saved
+        .as_ref()
+        .filter(|saved| liked_same && saved.liked_tracks.len() >= liked.items.len())
+        .map(|saved| saved.liked_tracks.clone());
+    let kept_playlists = saved
+        .as_ref()
+        .filter(|saved| playlists_same && saved.playlists.len() >= playlists.items.len())
+        .map(|saved| saved.playlists.clone());
+    let (liked_tracks, playlists) = tokio::try_join!(
+        async {
+            match kept_liked {
+                Some(tracks) => Ok(tracks),
+                None => spotify.liked_tracks_rest(liked).await,
+            }
+        },
+        async {
+            match kept_playlists {
+                Some(playlists) => Ok(playlists),
+                None => spotify.playlists_rest(playlists).await,
+            }
+        }
+    )?;
     Ok(ProbedLibrary::Changed {
-        contents,
+        contents: (liked_tracks, playlists),
         fingerprint: current,
     })
 }
@@ -4348,7 +4383,7 @@ fn spawn_library_load(
                 // Paced at a few requests a second, a very large library takes
                 // minutes; the walk must not be cut short and started again.
                 Duration::from_secs(900),
-                probe_and_load_library(&spotify, &fingerprint),
+                probe_and_load_library(&spotify, &store, &fingerprint),
             )
             .await;
             if current_generation.load(Ordering::Acquire) != generation {

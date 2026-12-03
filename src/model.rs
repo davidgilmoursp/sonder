@@ -219,9 +219,8 @@ impl From<Vec<Album>> for ArtistAlbumPage {
 }
 
 pub const SEARCH_ARTIST_LIMIT: usize = 3;
-/// Home shows two rows of five artists and a screenful of tracks.
+/// Home shows two rows of five artists.
 pub const HOME_ARTIST_LIMIT: usize = 10;
-pub const HOME_TRACK_LIMIT: usize = 20;
 pub const SEARCH_ALBUM_LIMIT: usize = 4;
 pub const SEARCH_TRACK_LIMIT: usize = 5;
 
@@ -310,7 +309,6 @@ impl HomeRange {
 #[derive(Debug, Default, serde::Deserialize, serde::Serialize)]
 pub struct HomeData {
     pub artists: Vec<Artist>,
-    pub tracks: Vec<Track>,
 }
 
 /// The slow-moving part of the Profile page: top artists over three ranges

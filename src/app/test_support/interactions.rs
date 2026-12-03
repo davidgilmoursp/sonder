@@ -4836,7 +4836,6 @@ fn home_loads_top_items_once_when_opened_and_lists_no_top_artists() {
                 name: "Top Artist".into(),
                 artwork_url: None,
             }],
-            tracks: vec![credited_track()],
         }))
         .unwrap();
     answer_new_releases(&mut fixture, Ok(vec![release_album()]));
@@ -4935,10 +4934,7 @@ fn home_lists_new_releases_from_top_artists_and_opens_one() {
         panic!("expected a Home request")
     };
     respond
-        .send(Ok(model::HomeData {
-            artists: vec![],
-            tracks: vec![credited_track()],
-        }))
+        .send(Ok(model::HomeData { artists: vec![] }))
         .unwrap();
     // While the releases and the artist to try load, the page holds its place.
     fixture.update(|_, _| {});

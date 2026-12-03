@@ -36,6 +36,14 @@ const TOKEN_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const LOGGED_OUT_CREDENTIAL: &str = "cadence-logged-out";
 /// Spotify's page-size ceiling, used for the head probes.
 pub(crate) const HEAD_PAGE_SIZE: u32 = 50;
+
+/// The first page of a collection and what Spotify said about the rest: its
+/// total, and how many entries this page held before any were dropped.
+pub struct Head<T> {
+    pub items: Vec<T>,
+    pub total: u32,
+    raw: u32,
+}
 /// Songs asked for in one playlist request: the most Spotify allows, so a
 /// playlist fills its screen in one request. The page buffer holds the same.
 pub(crate) const PLAYLIST_PAGE_LIMIT: u32 = 50;
@@ -723,8 +731,7 @@ impl Spotify {
         Ok(found)
     }
 
-    /// The listener's most played artists and tracks over `range`.
-    /// Two small requests, made only when the Home page asks.
+    /// The listener's most played artists over `range`: one request.
     pub async fn home(&self, range: crate::model::HomeRange) -> Result<crate::model::HomeData> {
         use crate::model::HomeRange;
         let range = match range {
@@ -734,29 +741,16 @@ impl Spotify {
         };
         self.gated(async {
             self.require_top_read().await?;
-            // Two requests in this one call: the second takes its own slot.
-            self.pace().await;
-            let (artists, tracks) = futures::try_join!(
-                self.client.current_user_top_artists_manual(
+            let artists = self
+                .client
+                .current_user_top_artists_manual(
                     Some(range),
                     Some(crate::model::HOME_ARTIST_LIMIT as u32),
                     Some(0),
-                ),
-                self.client.current_user_top_tracks_manual(
-                    Some(range),
-                    Some(crate::model::HOME_TRACK_LIMIT as u32),
-                    Some(0),
-                ),
-            )?;
+                )
+                .await?;
             Ok(crate::model::HomeData {
                 artists: artists.items.into_iter().map(convert_artist).collect(),
-                tracks: tracks
-                    .items
-                    .into_iter()
-                    .filter(|track| !track.is_local && track.id.is_some())
-                    .filter_map(|track| convert_track(track).ok())
-                    .filter(Track::is_displayable)
-                    .collect(),
             })
         })
         .await
@@ -1221,16 +1215,19 @@ impl Spotify {
         }).await
     }
 
-    /// The whole liked collection, one page at a time. Each page takes a
-    /// paced slot, so even a very large library is a slow trickle, not a burst.
-    pub async fn liked_tracks(&self) -> Result<Vec<Track>> {
+    /// The rest of the liked collection after its first page, one page at a
+    /// time. Each page takes a paced slot, so even a very large library is a
+    /// slow trickle, not a burst. The first page is the one already read to
+    /// probe for changes, so it is not asked for twice.
+    pub async fn liked_tracks_rest(&self, head: Head<Track>) -> Result<Vec<Track>> {
+        let mut tracks = head.items;
+        let mut offset = head.raw;
+        if offset >= head.total {
+            return Ok(tracks);
+        }
         self.gated(async {
-            let mut tracks = Vec::new();
-            let mut offset = 0u32;
             loop {
-                if offset > 0 {
-                    self.pace().await;
-                }
+                self.pace().await;
                 let page = self
                     .client
                     .current_user_saved_tracks_manual(None, Some(HEAD_PAGE_SIZE), Some(offset))
@@ -1252,19 +1249,20 @@ impl Spotify {
 
     /// First page of the liked collection plus Spotify's total, for change
     /// detection before committing to a full walk.
-    pub async fn liked_tracks_head(&self) -> Result<(Vec<Track>, u32)> {
+    pub async fn liked_tracks_head(&self) -> Result<Head<Track>> {
         self.gated(async {
             let page = self
                 .client
                 .current_user_saved_tracks_manual(None, Some(HEAD_PAGE_SIZE), Some(0))
                 .await?;
             let total = page.total;
-            let tracks = page
+            let raw = u32::try_from(page.items.len()).unwrap_or(u32::MAX);
+            let items = page
                 .items
                 .into_iter()
                 .filter_map(|saved| convert_saved_track(saved).transpose())
                 .collect::<Result<Vec<_>>>()?;
-            Ok((tracks, total))
+            Ok(Head { items, total, raw })
         })
         .await
     }
@@ -1287,14 +1285,21 @@ impl Spotify {
         .await
     }
 
-    pub async fn playlists(&self) -> Result<Vec<Playlist>> {
+    /// The rest of the playlist list after its first page, which was already
+    /// read to probe for changes.
+    pub async fn playlists_rest(&self, head: Head<(Playlist, String)>) -> Result<Vec<Playlist>> {
+        let mut playlists: Vec<Playlist> = head
+            .items
+            .into_iter()
+            .map(|(playlist, _)| playlist)
+            .collect();
+        let mut offset = head.raw;
+        if offset >= head.total {
+            return Ok(playlists);
+        }
         self.gated(async {
-            let mut playlists = Vec::new();
-            let mut offset = 0u32;
             loop {
-                if offset > 0 {
-                    self.pace().await;
-                }
+                self.pace().await;
                 let page = self
                     .client
                     .current_user_playlists_manual(Some(HEAD_PAGE_SIZE), Some(offset))
@@ -1314,14 +1319,15 @@ impl Spotify {
     /// detection before committing to a full walk. Each playlist comes with
     /// its snapshot_id, which Spotify changes on every playlist edit, so
     /// in-playlist changes are visible without fetching any tracks.
-    pub async fn playlists_head(&self) -> Result<(Vec<(Playlist, String)>, u32)> {
+    pub async fn playlists_head(&self) -> Result<Head<(Playlist, String)>> {
         self.gated(async {
             let page = self
                 .client
                 .current_user_playlists_manual(Some(HEAD_PAGE_SIZE), Some(0))
                 .await?;
             let total = page.total;
-            let playlists = page
+            let raw = u32::try_from(page.items.len()).unwrap_or(u32::MAX);
+            let items = page
                 .items
                 .into_iter()
                 .map(|playlist| {
@@ -1329,7 +1335,7 @@ impl Spotify {
                     (convert_playlist(playlist), snapshot)
                 })
                 .collect();
-            Ok((playlists, total))
+            Ok(Head { items, total, raw })
         })
         .await
     }
