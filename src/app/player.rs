@@ -384,6 +384,18 @@ impl Player {
         self.deliver(BackendCommand::PlayNextMany(tracks), cx)
     }
 
+    /// Queues `tracks` in order after the songs already queued by hand.
+    pub(super) fn queue_tracks_after(
+        &mut self,
+        tracks: Vec<model::Track>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if tracks.is_empty() {
+            return false;
+        }
+        self.deliver(BackendCommand::PlayAfterMany(tracks), cx)
+    }
+
     pub(super) fn append_to_queue(&mut self, track: model::Track, cx: &mut Context<Self>) -> bool {
         self.deliver(BackendCommand::AppendToQueue(track), cx)
     }

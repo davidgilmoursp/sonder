@@ -424,7 +424,7 @@ pub(super) fn more_button(
     open: bool,
 ) -> Stateful<Div> {
     filled_button(palette, id)
-        .size_10()
+        .size_12()
         .flex_none()
         .rounded_full()
         .bg(rgb(if open {

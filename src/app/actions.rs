@@ -263,14 +263,22 @@ impl Workspace {
     pub(super) fn close_queue(&mut self, cx: &mut Context<Self>) {
         self.queue_drawer
             .update(cx, |drawer, cx| drawer.close_menus(cx));
+        let was_open = self.player_bar.read(cx).queue_open();
         self.player_bar
             .update(cx, |bar, cx| bar.set_queue_open(false, cx));
+        if was_open {
+            self.queue_drawer.update(cx, |drawer, cx| drawer.closed(cx));
+        }
         cx.notify();
     }
 
     pub(super) fn close_lyrics(&mut self, cx: &mut Context<Self>) {
+        let was_open = self.player_bar.read(cx).lyrics_open();
         self.player_bar
             .update(cx, |bar, cx| bar.set_lyrics_open(false, cx));
+        if was_open {
+            self.lyrics.update(cx, |lyrics, cx| lyrics.closed(cx));
+        }
         cx.notify();
     }
 

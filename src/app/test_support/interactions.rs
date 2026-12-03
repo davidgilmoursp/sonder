@@ -214,6 +214,12 @@ impl Fixture {
         panic!("UI did not settle within 200 ms");
     }
 
+    /// Lets a panel that was just closed finish sliding out.
+    fn finish_exit(&mut self) {
+        self.cx.advance_clock(Duration::from_millis(200));
+        self.update(|_, _| {});
+    }
+
     /// Scrolls Settings to its last section, where the lyrics switch is.
     fn scroll_settings_to_the_end(&mut self) {
         let workspace = self.workspace.clone().expect("workspace fixture");
@@ -765,11 +771,15 @@ fn queue_toggle_and_close_button_control_the_panel_without_backend_commands() {
         assert!(window.find("close-queue").visible());
         window.click("queue-toggle", cx);
     });
+    // It slides out first, and is gone once it has.
+    fixture.update(|window, _| assert!(window.try_find("close-queue").is_some()));
+    fixture.finish_exit();
     fixture.update(|window, cx| {
         assert!(window.try_find("close-queue").is_none());
         window.click("queue-toggle", cx);
     });
     fixture.update(|window, cx| window.click("close-queue", cx));
+    fixture.finish_exit();
     fixture.update(|window, _| assert!(window.try_find("close-queue").is_none()));
     fixture.no_commands();
 }
@@ -798,6 +808,7 @@ fn queue_keyboard_activation_preserves_playback_and_reports_expansion() {
 
     for (key, expanded) in [("space", true), ("enter", false), ("space", true)] {
         fixture.press(key);
+        fixture.finish_exit();
         fixture.update(|window, cx| {
             assert_eq!(window.find("queue-toggle").expanded(), Some(expanded));
             assert_eq!(window.find("queue-toggle").focused(), Some(true));
@@ -895,9 +906,17 @@ fn library_with_a_playlist(fixture: &mut Fixture) {
 }
 
 fn right_click_sidebar_playlist(fixture: &mut Fixture, index: usize) {
+    right_click_sidebar_playlist_at(fixture, index, 0.5);
+}
+
+/// Right-clicks a sidebar playlist `fraction` of the way down its row.
+fn right_click_sidebar_playlist_at(fixture: &mut Fixture, index: usize, fraction: f32) {
     let position = fixture.update(|window, _| {
         let bounds = window.find(("sidebar-playlist", index)).bounds();
-        bounds.center()
+        point(
+            bounds.center().x,
+            bounds.origin.y + bounds.size.height * fraction,
+        )
     });
     for press in [true, false] {
         fixture.update(|window, cx| {
@@ -922,6 +941,30 @@ fn right_click_sidebar_playlist(fixture: &mut Fixture, index: usize) {
             window.dispatch_event(input, cx);
         });
     }
+}
+
+#[test]
+fn the_playlist_menu_opens_in_the_same_place_wherever_the_row_is_clicked() {
+    let mut fixture = Fixture::new(false);
+    library_with_a_playlist(&mut fixture);
+    fixture.update(|_, _| {});
+    let mut places = Vec::new();
+    for fraction in [0.1, 0.5, 0.9] {
+        right_click_sidebar_playlist_at(&mut fixture, 0, fraction);
+        let (row, menu) = fixture.update(|window, _| {
+            (
+                window.find(("sidebar-playlist", 0usize)).bounds(),
+                window.find("sidebar-playlist-menu").bounds(),
+            )
+        });
+        // Beside the row, level with its top.
+        assert_eq!(menu.origin.x, row.right() + px(8.));
+        assert_eq!(menu.origin.y, row.top());
+        places.push(menu.origin);
+        fixture.update(|window, cx| window.click("sidebar-playlist-delete", cx));
+        fixture.update(|window, cx| window.click("delete-playlist-cancel", cx));
+    }
+    assert!(places.windows(2).all(|pair| pair[0] == pair[1]));
 }
 
 #[test]
@@ -3876,6 +3919,16 @@ fn the_cover_gradient_and_striped_rows_switches_default_on_and_save() {
         assert!(!preferences.cover_gradient && !preferences.striped_rows);
         assert_eq!(window.find("settings-striped-rows").checked(), Some(false));
     });
+    // Stripes in the listener's own lists start off, and can be turned on.
+    fixture.update(|window, cx| {
+        assert!(!services::AppServices::preferences(cx).striped_lists);
+        assert_eq!(window.find("settings-striped-lists").checked(), Some(false));
+        window.click("settings-striped-lists", cx);
+    });
+    fixture.update(|window, cx| {
+        assert!(services::AppServices::preferences(cx).striped_lists);
+        assert_eq!(window.find("settings-striped-lists").checked(), Some(true));
+    });
     fixture.no_commands();
 }
 
@@ -4804,6 +4857,14 @@ fn an_album_queues_whole_after_the_current_song() {
     assert_eq!(tracks.len(), 3);
     assert_eq!(tracks[0].source_id, track(0).source_id);
     assert_eq!(tracks[2].source_id, track(2).source_id);
+
+    // "Play after" waits behind what was queued by hand.
+    fixture.update(|window, cx| window.click("album-more", cx));
+    fixture.update(|window, cx| window.click("album-queue-after", cx));
+    let BackendCommand::PlayAfterMany(tracks) = fixture.backend.commands.try_recv().unwrap() else {
+        panic!("expected the album to be queued behind the rest")
+    };
+    assert_eq!(tracks.len(), 3);
 }
 
 #[test]
@@ -5319,6 +5380,9 @@ fn opening_lyrics_asks_once_shows_the_lines_and_a_click_seeks() {
     assert_eq!(position, 9_000);
     // Closing and reopening for the same song does not ask again.
     fixture.update(|window, cx| window.click("close-lyrics", cx));
+    // It slides out first, and is gone once it has.
+    fixture.update(|window, _| assert!(window.try_find("lyrics-panel").is_some()));
+    fixture.finish_exit();
     fixture.update(|window, _| assert!(window.try_find("lyrics-panel").is_none()));
     fixture.update(|window, cx| window.click("lyrics-toggle", cx));
     fixture.update(|window, _| assert!(window.try_find(("lyric-line", 0usize)).is_some()));
@@ -5371,6 +5435,7 @@ fn the_cover_opens_the_now_playing_page_and_closes_it_again() {
         assert!(window.try_find("now-playing-cover").is_some());
     });
     fixture.update(|window, cx| window.click("player-artwork", cx));
+    fixture.finish_exit();
     fixture.update(|window, _| assert!(window.try_find("lyrics-page").is_none()));
     // The lyrics button still opens them where the listener put them.
     fixture.update(|window, cx| window.click("lyrics-toggle", cx));
@@ -5388,11 +5453,13 @@ fn the_lyrics_panel_and_the_queue_share_the_right_edge() {
     fixture.update(|window, cx| window.click("lyrics-toggle", cx));
     fixture.update(|window, _| assert!(window.try_find("lyrics-panel").is_some()));
     fixture.update(|window, cx| window.click("queue-toggle", cx));
+    fixture.finish_exit();
     fixture.update(|window, _| {
         assert!(window.try_find("lyrics-panel").is_none());
         assert!(window.try_find("close-queue").is_some());
     });
     fixture.update(|window, cx| window.click("lyrics-toggle", cx));
+    fixture.finish_exit();
     fixture.update(|window, _| {
         assert!(window.try_find("lyrics-panel").is_some());
         assert!(window.try_find("close-queue").is_none());
@@ -5761,7 +5828,7 @@ fn settings_switches_between_the_built_in_player_and_spotifys() {
     fixture.update(|window, cx| {
         window.scroll(
             "settings-page",
-            gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-300.))),
+            gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-420.))),
             cx,
         );
     });

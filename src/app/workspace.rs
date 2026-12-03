@@ -252,6 +252,14 @@ impl Workspace {
                     }
                     cx.notify();
                 }
+                settings::SettingsEvent::SetStripedLists(on) => {
+                    let result = services::AppServices::set_striped_lists(*on, cx);
+                    let result = services::require_settings_storage(result);
+                    if let Some(error) = services::preference_save_error("striped lists", result) {
+                        this.last_error = Some(error);
+                    }
+                    cx.notify();
+                }
                 settings::SettingsEvent::SetStripedRows(on) => {
                     let result = services::AppServices::set_striped_rows(*on, cx);
                     let result = services::require_settings_storage(result);
@@ -362,6 +370,9 @@ impl Workspace {
         subscriptions.push(cx.subscribe(
             &player_bar,
             |this, bar, _: &player_bar::ToggleQueue, cx| {
+                if !bar.read(cx).queue_open() {
+                    this.queue_drawer.update(cx, |drawer, cx| drawer.closed(cx));
+                }
                 if bar.read(cx).queue_open() {
                     this.close_account_menu(cx);
                     this.queue_drawer.update(cx, |drawer, cx| drawer.opened(cx));
@@ -386,6 +397,9 @@ impl Workspace {
                     && services::AppServices::preferences(cx).lyrics_view == LyricsView::Panel
                 {
                     this.close_queue(cx);
+                }
+                if !bar.read(cx).lyrics_open() {
+                    this.lyrics.update(cx, |lyrics, cx| lyrics.closed(cx));
                 }
                 if bar.read(cx).lyrics_open() {
                     this.close_account_menu(cx);
@@ -729,6 +743,10 @@ impl Render for Workspace {
             self.lyrics
                 .update(cx, |lyrics, cx| lyrics.set_view(view, cx));
         }
+        // A closed pane stays drawn until it has slid out.
+        let lyrics_view = lyrics_view.or_else(|| self.lyrics.read(cx).leaving(cx));
+        let queue_shown =
+            self.player_bar.read(cx).queue_open() || self.queue_drawer.read(cx).leaving(cx);
         if self.wheel_route != Some(route) {
             smooth_scroll::cancel(&self.wheel_scroll);
             self.wheel_route = Some(route);
@@ -809,9 +827,7 @@ impl Render for Workspace {
                                 body.child(self.lyrics.clone())
                             }),
                     )
-                    .when(self.player_bar.read(cx).queue_open(), |root| {
-                        root.child(self.queue_drawer.clone())
-                    })
+                    .when(queue_shown, |root| root.child(self.queue_drawer.clone()))
                     .when(lyrics_view == Some(LyricsView::Panel), |root| {
                         root.child(self.lyrics.clone())
                     }),

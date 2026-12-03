@@ -271,7 +271,7 @@ impl EventEmitter<PageEvent> for PlaylistPage {}
 
 impl PlaylistPage {
     pub(super) fn new(backend: BackendHandle, cx: &mut Context<Self>) -> Self {
-        let track_list = cx.new(TrackList::new);
+        let track_list = cx.new(|cx| TrackList::new(cx).without_stripes());
         Self {
             previous: None,
             loaded_at: None,
@@ -1563,11 +1563,18 @@ impl AlbumPage {
             .update(cx, |player, cx| player.play_context(tracks, 0, cx));
     }
 
-    /// Queues the whole album after the current song.
+    /// Queues the whole album right after the current song.
     fn queue(&mut self, tracks: &Arc<[model::Track]>, cx: &mut Context<Self>) {
         let tracks = tracks.to_vec();
         self.player
             .update(cx, |player, cx| player.queue_tracks(tracks, cx));
+    }
+
+    /// Queues the whole album behind the songs already queued by hand.
+    fn queue_after(&mut self, tracks: &Arc<[model::Track]>, cx: &mut Context<Self>) {
+        let tracks = tracks.to_vec();
+        self.player
+            .update(cx, |player, cx| player.queue_tracks_after(tracks, cx));
     }
 
     /// Shows `album`, refetching unless the cached copy is still fresh.
@@ -2812,13 +2819,29 @@ impl AlbumPage {
                 components::page_menu_item(
                     palette,
                     "album-queue",
-                    CadenceIcon::Queue,
-                    "Add to queue",
+                    CadenceIcon::SkipForward,
+                    "Play next",
                 )
                 .test_support()
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.more.close();
                     this.queue(&tracks, cx);
+                    cx.notify();
+                }))
+                .into_any_element(),
+            );
+            let tracks = playback_tracks.clone();
+            items.push(
+                components::page_menu_item(
+                    palette,
+                    "album-queue-after",
+                    CadenceIcon::Queue,
+                    "Play after",
+                )
+                .test_support()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.more.close();
+                    this.queue_after(&tracks, cx);
                     cx.notify();
                 }))
                 .into_any_element(),
@@ -2880,6 +2903,7 @@ impl AlbumPage {
                             .flex()
                             .items_center()
                             .gap_3()
+                            .mt_3()
                             .child(
                                 components::play_circle(palette, "album-play")
                                     .test_support()
@@ -3106,8 +3130,8 @@ fn more_dropdown(
     on_dismiss: impl Fn(&gpui_kit::MouseDownEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> Div {
-    // The button is 40px tall; the menu clears it by 6px.
-    const BELOW_BUTTON: f32 = 46.;
+    // The button is 48px tall; the menu clears it by 6px.
+    const BELOW_BUTTON: f32 = 54.;
     let wrapper = div().relative().flex_none().child(
         components::more_button(palette, id, state.open)
             .test_support()

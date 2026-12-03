@@ -44,11 +44,37 @@ const MONTHS: &[Month] = &[
                 date: "Dec 2, 2026",
                 releases: &[
                     Release {
-                        version: "0.8.90",
-                        notes: &[Note(
-                            Fixed,
-                            "The pale glow behind album covers drew visible rings instead of a smooth fade, so it is gone. The cover keeps its layered shadow.",
-                        )],
+                        version: "0.8.91",
+                        notes: &[
+                            Note(
+                                New,
+                                "On an album, the ... menu now has Play next, which queues the album right after this song, and Play after, which queues it behind songs you already queued.",
+                            ),
+                            Note(
+                                New,
+                                "Settings, Appearance: Stripes in your own lists puts the faint bands back on Liked Songs, playlists and local files. It is off by default.",
+                            ),
+                            Note(
+                                Better,
+                                "The queue and the lyrics slide and fade out when you close them, instead of vanishing.",
+                            ),
+                            Note(
+                                Better,
+                                "On album pages the Play and ... buttons sit a little lower and are the same size.",
+                            ),
+                            Note(
+                                Better,
+                                "The playlist menu in the sidebar always opens in the same place, beside the row.",
+                            ),
+                            Note(
+                                Fixed,
+                                "Deleting a playlist was refused by Spotify because Sonder did not ask for the follow permission. Sign out and back in once to allow it.",
+                            ),
+                            Note(
+                                Fixed,
+                                "The pale glow behind album covers drew visible rings instead of a smooth fade, so it is gone. The cover keeps its layered shadow.",
+                            ),
+                        ],
                     },
                     Release {
                         version: "0.8.89",

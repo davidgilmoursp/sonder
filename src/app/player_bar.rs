@@ -771,6 +771,8 @@ pub(super) struct QueueDrawer {
     tracks: Entity<track_list::TrackList>,
     /// When the drawer was opened, while it is still sliding in.
     entered: Option<std::time::Instant>,
+    /// When it was closed, while it is still sliding out.
+    left: Option<std::time::Instant>,
     _tracks_subscription: Subscription,
 }
 
@@ -784,6 +786,7 @@ impl QueueDrawer {
             _tracks_subscription: page::forward(&tracks, cx),
             tracks,
             entered: None,
+            left: None,
         }
     }
 
@@ -791,16 +794,46 @@ impl QueueDrawer {
     /// the way the lyrics panel does.
     pub(super) fn opened(&mut self, cx: &mut Context<Self>) {
         self.entered = Some(cx.background_executor().now());
+        self.left = None;
         cx.notify();
+    }
+
+    /// The drawer was just closed: it fades out while sliding back to the edge.
+    pub(super) fn closed(&mut self, cx: &mut Context<Self>) {
+        if !cx.reduce_motion() && self.left.is_none() {
+            self.left = Some(cx.background_executor().now());
+            cx.notify();
+        }
+    }
+
+    /// Whether the drawer is still on its way out, so it must stay drawn.
+    pub(super) fn leaving(&self, cx: &App) -> bool {
+        self.left.is_some_and(|at| {
+            cx.background_executor().now().saturating_duration_since(at) < lyrics_view::PANEL_EXIT
+        })
     }
 
     pub(super) fn close_menus(&mut self, cx: &mut Context<Self>) {
         self.tracks.update(cx, |list, cx| list.close_menu(cx));
     }
 
-    fn drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let palette = appearance::Appearance::palette(cx);
+        let since_close = self
+            .left
+            .map(|at| cx.background_executor().now().saturating_duration_since(at));
+        if since_close.is_some_and(|elapsed| elapsed >= lyrics_view::PANEL_EXIT) {
+            return div().into_any_element();
+        }
         let arrival = match self.entered {
+            _ if since_close.is_some() => {
+                window.request_animation_frame();
+                1. - lyrics_view::progress(
+                    since_close.unwrap_or_default(),
+                    Duration::ZERO,
+                    lyrics_view::PANEL_EXIT,
+                )
+            }
             Some(at)
                 if !cx.reduce_motion()
                     && cx.background_executor().now().saturating_duration_since(at)
@@ -862,6 +895,7 @@ impl QueueDrawer {
             )
             .child(components::section_label(palette, "Now playing"))
             .child(self.tracks.clone())
+            .into_any_element()
     }
 }
 

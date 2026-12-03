@@ -14,6 +14,7 @@ pub(super) enum SettingsEvent {
     SetKeepInTray(bool),
     SetCoverGradient(bool),
     SetStripedRows(bool),
+    SetStripedLists(bool),
     SetStreamingQuality(StreamingQuality),
     SetPlayer(crate::playback::Engine),
     SetLaunchAtLogin(bool),
@@ -73,6 +74,7 @@ pub(super) struct Settings {
     tray_focus: FocusHandle,
     gradient_focus: FocusHandle,
     stripes_focus: FocusHandle,
+    list_stripes_focus: FocusHandle,
     startup_focus: FocusHandle,
     automatic_updates_focus: FocusHandle,
     automatic_install_focus: FocusHandle,
@@ -190,6 +192,7 @@ impl Settings {
             tray_focus: cx.focus_handle(),
             gradient_focus: cx.focus_handle(),
             stripes_focus: cx.focus_handle(),
+            list_stripes_focus: cx.focus_handle(),
             startup_focus: cx.focus_handle(),
             automatic_updates_focus: cx.focus_handle(),
             automatic_install_focus: cx.focus_handle(),
@@ -880,6 +883,7 @@ impl Settings {
         let keep_in_tray = preferences.keep_in_tray;
         let cover_gradient = preferences.cover_gradient;
         let striped_rows = preferences.striped_rows;
+        let striped_lists = preferences.striped_lists;
         let launch_at_login = preferences.launch_at_login;
         let streaming_quality = preferences.streaming_quality;
         let player = preferences.player;
@@ -1015,7 +1019,38 @@ impl Settings {
                                                     },
                                                 )),
                                         ),
-                                    )),
+                                    ))
+                                    .child(
+                                        div()
+                                            .mt_5()
+                                            .pt_5()
+                                            .border_t_1()
+                                            .border_color(rgb(palette.border))
+                                            .child(Self::playback_setting_row(
+                                                palette,
+                                                "Stripes in your own lists",
+                                                "Also stripe Liked Songs, playlists and local files. Needs striped song lists.",
+                                                components::focus_ring_around(
+                                                    palette,
+                                                    &self.list_stripes_focus,
+                                                    window,
+                                                    cx,
+                                                    Switch::new("settings-striped-lists")
+                                                        .cursor_pointer()
+                                                        .focus_ring(false)
+                                                        .checked(striped_lists)
+                                                        .on_click(cx.listener(
+                                                            |_, checked: &bool, _, cx| {
+                                                                cx.emit(
+                                                                    SettingsEvent::SetStripedLists(
+                                                                        *checked,
+                                                                    ),
+                                                                );
+                                                            },
+                                                        )),
+                                                ),
+                                            )),
+                                    ),
                             ),
                     )
                     .child(

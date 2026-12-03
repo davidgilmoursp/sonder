@@ -1,5 +1,6 @@
 use super::*;
 use gpui_kit::TestSupportExt as _;
+use gpui_kit::base::ElementExt as _;
 
 /// Navigation the sidebar asks the workspace to perform.
 pub(super) enum SidebarEvent {
@@ -126,6 +127,9 @@ pub(super) struct Sidebar {
     brand_mark: Arc<gpui_kit::Image>,
     image_cache: Entity<image_cache::BoundedImageCache>,
     tooltip_anchor: Rc<Cell<Bounds<Pixels>>>,
+    /// The playlist row under the pointer, so its menu opens beside the row
+    /// whichever part of it was clicked.
+    row_bounds: Rc<std::cell::RefCell<std::collections::HashMap<usize, Bounds<Pixels>>>>,
     playlist_hover: components::HoverHighlight,
     playlist_source: Arc<[model::Playlist]>,
     playlist_order: Arc<[usize]>,
@@ -185,6 +189,7 @@ impl Sidebar {
             library: services::AppServices::library(cx),
             image_cache: services::AppServices::image_cache(cx),
             tooltip_anchor: Rc::new(Cell::new(Bounds::default())),
+            row_bounds: Rc::default(),
             playlist_hover: components::HoverHighlight::default(),
             playlist_source: Arc::from([]),
             playlist_order: Arc::from([]),
@@ -881,12 +886,29 @@ impl Sidebar {
                                     .when(
                                         menu_playlist.provider == model::Provider::Spotify,
                                         |row| {
-                                            row.on_mouse_down(
+                                            let writer = this.row_bounds.clone();
+                                            row.on_prepaint(move |value, window, _| {
+                                                // The measuring canvas starts inside the row's padding.
+                                                let pad = if progress <= 0. {
+                                                    px(0.)
+                                                } else {
+                                                    row_pad.to_pixels(window.rem_size())
+                                                };
+                                                let mut value = value;
+                                                value.origin.x -= pad;
+                                                writer.borrow_mut().insert(index, value);
+                                            })
+                                            .on_mouse_down(
                                                 gpui_kit::MouseButton::Right,
                                                 cx.listener(move |this, event: &gpui_kit::MouseDownEvent, _, cx| {
                                                     cx.stop_propagation();
+                                                    // Always beside the row, level with its top.
+                                                    let position = match this.row_bounds.borrow().get(&index) {
+                                                        Some(row) => point(row.right() + px(8.), row.top()),
+                                                        None => event.position,
+                                                    };
                                                     this.playlist_menu =
-                                                        Some((menu_playlist.clone(), event.position));
+                                                        Some((menu_playlist.clone(), position));
                                                     cx.notify();
                                                 }),
                                             )

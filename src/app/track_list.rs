@@ -23,6 +23,9 @@ pub(super) struct TrackList {
     menu_open: Option<(Rc<str>, usize)>,
     inline_rows: bool,
     queue_mode: bool,
+    /// Liked Songs, playlists and local files stay plain unless the listener
+    /// turns on stripes for their own lists.
+    plain_rows: bool,
     hide_header: bool,
     playlist_context: Option<(model::Playlist, Option<u32>)>,
     scroll: gpui_kit::UniformListScrollHandle,
@@ -56,6 +59,7 @@ impl TrackList {
             menu_open: None,
             inline_rows: false,
             queue_mode: false,
+            plain_rows: false,
             hide_header: false,
             playlist_context: None,
             scroll: gpui_kit::UniformListScrollHandle::new(),
@@ -80,6 +84,11 @@ impl TrackList {
     /// Avoid a nested scroll area so wheel input continues into Discography.
     pub(super) fn with_inline_rows(mut self) -> Self {
         self.inline_rows = true;
+        self
+    }
+
+    pub(super) fn without_stripes(mut self) -> Self {
+        self.plain_rows = true;
         self
     }
 
@@ -290,9 +299,10 @@ impl TrackList {
             )
         });
         let like_track = track.clone();
-        let striped = !self.queue_mode
-            && index % 2 == 1
-            && services::AppServices::preferences(cx).striped_rows;
+        let striped = !self.queue_mode && index % 2 == 1 && {
+            let preferences = services::AppServices::preferences(cx);
+            preferences.striped_rows && (!self.plain_rows || preferences.striped_lists)
+        };
         track_row::TrackRow::new(index, track, palette, self.image_cache.clone())
             .compact(compact)
             .striped(striped)

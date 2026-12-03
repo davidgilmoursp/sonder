@@ -211,6 +211,15 @@ impl LibraryTracksPage {
     pub(super) fn new(section: LibrarySection, cx: &mut Context<Self>) -> Self {
         let tracks = cx.new(|cx| {
             let list = track_list::TrackList::new(cx);
+            // Liked Songs and local files are lists the listener owns: plain.
+            let list = if matches!(
+                section,
+                LibrarySection::LikedSongs | LibrarySection::LocalFiles
+            ) {
+                list.without_stripes()
+            } else {
+                list
+            };
             if matches!(section, LibrarySection::LikedSongs) {
                 list.without_header()
             } else {

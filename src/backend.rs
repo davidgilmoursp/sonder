@@ -465,6 +465,9 @@ pub enum BackendCommand {
     PlayNext(Track),
     /// Queues several songs, in order, right after the current one.
     PlayNextMany(Vec<Track>),
+    /// Queues several songs, in order, after everything already queued by
+    /// hand, and before the rest of the list.
+    PlayAfterMany(Vec<Track>),
     AppendToQueue(Track),
     /// The track started playing, so it belongs in the listening history.
     MarkPlayed(Track),
@@ -1649,6 +1652,7 @@ impl Worker {
             }
             BackendCommand::PlayNext(track) => self.play_next(track).await,
             BackendCommand::PlayNextMany(tracks) => self.play_next_many(tracks).await,
+            BackendCommand::PlayAfterMany(tracks) => self.play_after_many(tracks).await,
             BackendCommand::AppendToQueue(track) => self.append_to_queue(track).await,
             BackendCommand::RestorePlayback {
                 position_ms,
@@ -2076,13 +2080,30 @@ impl Worker {
     }
 
     async fn play_next_many(&mut self, tracks: Vec<Track>) -> Result<()> {
+        self.insert_queued(tracks, false).await
+    }
+
+    /// Like `play_next_many`, but behind the songs already queued by hand.
+    async fn play_after_many(&mut self, tracks: Vec<Track>) -> Result<()> {
+        self.insert_queued(tracks, true).await
+    }
+
+    async fn insert_queued(&mut self, tracks: Vec<Track>, after_queued: bool) -> Result<()> {
         let index = self.queue.index.context("Nothing is currently playing")?;
         if tracks.is_empty() {
             return Ok(());
         }
         let added = tracks.len();
         let mut updated_tracks = self.queue.tracks.clone();
-        updated_tracks.splice(index + 1..index + 1, tracks);
+        // Songs queued by hand sit right after the current one, so "after"
+        // lands behind them. Songs from before an earlier edit do not count.
+        let queued = if after_queued && self.queue.index.unwrap_or(0) >= self.history_end {
+            self.priority_next
+        } else {
+            0
+        };
+        let at = (index + 1 + queued).min(updated_tracks.len());
+        updated_tracks.splice(at..at, tracks);
         self.replace_queue(updated_tracks, index).await?;
         if self.queue.index.unwrap_or(0) < self.history_end {
             // Editing from an earlier track establishes a new upcoming queue.
@@ -5048,6 +5069,19 @@ mod tests {
         assert_eq!(worker.priority_next, 3);
         worker.play_next_many(Vec::new()).await.unwrap();
         assert_eq!(worker.queue.tracks.len(), 5);
+        // "Play after" goes behind what was queued by hand, not in front of it.
+        worker
+            .play_after_many(vec![named("x"), named("y")])
+            .await
+            .unwrap();
+        let ids: Vec<_> = worker
+            .queue
+            .tracks
+            .iter()
+            .map(|track| track.source_id.to_string())
+            .collect();
+        assert_eq!(ids, ["current", "a", "b", "c", "x", "y", "later"]);
+        assert_eq!(worker.priority_next, 5);
     }
 
     #[tokio::test]

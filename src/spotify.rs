@@ -520,6 +520,8 @@ impl Spotify {
                 "user-library-read",
                 "user-library-modify",
                 "user-follow-read",
+                // Removing a playlist from the library is a follow change.
+                "user-follow-modify",
                 "playlist-read-private",
                 "playlist-read-collaborative",
                 "playlist-modify-private",
@@ -1234,6 +1236,7 @@ impl Spotify {
                 .as_ref()
                 .is_some_and(|token| {
                     token.scopes.contains("user-library-modify")
+                        && token.scopes.contains("user-follow-modify")
                         && (token.scopes.contains("playlist-modify-private")
                             || token.scopes.contains("playlist-modify-public"))
                 });

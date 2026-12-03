@@ -36,6 +36,9 @@ const CURRENT_AT: f32 = 0.34;
 /// The panel arriving: it fades in while sliding in from the right edge.
 pub(super) const PANEL_ENTER: Duration = Duration::from_millis(220);
 pub(super) const PANEL_SLIDE: f32 = 24.;
+/// The panel leaving: the same fade and slide backwards, a little quicker,
+/// because the listener has already decided.
+pub(super) const PANEL_EXIT: Duration = Duration::from_millis(160);
 /// The lines arriving once the panel is up: the one being sung first, the rest
 /// spreading out from it a beat apart, by fading only.
 const RIPPLE_LEAD: Duration = Duration::from_millis(60);
@@ -82,6 +85,8 @@ pub(super) struct LyricsPane {
     motion: Motion,
     /// When the panel was opened, while it is still arriving.
     entered: Option<Instant>,
+    /// When the panel was closed, while it is still leaving.
+    left: Option<Instant>,
     /// The lines arrive once the column has its first placement; `waiting`
     /// holds that back, and `rippling` is when it began.
     waiting: bool,
@@ -169,6 +174,7 @@ impl LyricsPane {
             scroll: gpui_kit::ScrollHandle::new(),
             motion: Motion::default(),
             entered: None,
+            left: None,
             waiting: false,
             rippling: None,
         }
@@ -194,9 +200,26 @@ impl LyricsPane {
     pub(super) fn reopened(&mut self, cx: &mut Context<Self>) {
         self.reset_motion();
         self.entered = Some(cx.background_executor().now());
+        self.left = None;
         self.waiting = true;
         self.rippling = None;
         cx.notify();
+    }
+
+    /// The pane was just closed: it fades and slides out before it goes. The
+    /// strip is a single line along the bottom and simply goes.
+    pub(super) fn closed(&mut self, cx: &mut Context<Self>) {
+        if self.view != LyricsView::Strip && !cx.reduce_motion() && self.left.is_none() {
+            self.left = Some(cx.background_executor().now());
+            cx.notify();
+        }
+    }
+
+    /// The place the pane still occupies while it leaves.
+    pub(super) fn leaving(&self, cx: &App) -> Option<LyricsView> {
+        let at = self.left?;
+        (cx.background_executor().now().saturating_duration_since(at) < PANEL_EXIT)
+            .then_some(self.view)
     }
 
     /// How long the lines have been arriving, or `None` once they are all in
@@ -649,11 +672,22 @@ impl Render for LyricsPane {
         let page = self.view == LyricsView::Page;
         let scale = if page { Scale::PAGE } else { Scale::PANEL };
         // The panel arriving: fade in while sliding in from the right edge.
+        // Leaving runs the same way backwards.
         let since_open = self
             .entered
             .map(|at| cx.background_executor().now().saturating_duration_since(at));
-        let arrival = match since_open {
-            Some(elapsed) if !cx.reduce_motion() && elapsed < PANEL_ENTER => {
+        let since_close = self
+            .left
+            .map(|at| cx.background_executor().now().saturating_duration_since(at));
+        if since_close.is_some_and(|elapsed| elapsed >= PANEL_EXIT) {
+            return div().into_any_element();
+        }
+        let arrival = match (since_close, since_open) {
+            (Some(elapsed), _) => {
+                window.request_animation_frame();
+                1. - progress(elapsed, Duration::ZERO, PANEL_EXIT)
+            }
+            (None, Some(elapsed)) if !cx.reduce_motion() && elapsed < PANEL_ENTER => {
                 window.request_animation_frame();
                 progress(elapsed, Duration::ZERO, PANEL_ENTER)
             }
