@@ -8,7 +8,7 @@
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 const API: &str = "https://lrclib.net/api";
 /// The longest answer read, so a misbehaving server cannot fill memory.
@@ -17,14 +17,14 @@ const MAX_RESPONSE_BYTES: usize = 512 * 1024;
 const DURATION_TOLERANCE_SECS: u32 = 3;
 
 /// One line of lyrics. Unsynced lyrics carry `0` for every start.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Line {
     pub start_ms: u32,
     pub text: String,
 }
 
 /// Lyrics for one song.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Lyrics {
     pub lines: Vec<Line>,
     /// Whether the lines carry timestamps. Without them the lyrics are only
@@ -61,6 +61,9 @@ impl Lyrics {
 /// What a song is looked up by.
 #[derive(Clone, Debug)]
 pub struct Query {
+    /// The song's Spotify id, when it has one: Spotify's own lyrics are asked
+    /// for first, through the playback session.
+    pub spotify_id: Option<String>,
     pub title: String,
     pub artist: String,
     pub album: String,
@@ -207,6 +210,69 @@ async fn read_limited(mut response: reqwest::Response) -> Result<Vec<u8>> {
     Ok(body)
 }
 
+/// The lyrics Spotify itself shows for a song, read through the playback
+/// session: a single small request, usually answered in well under 100 ms.
+/// An empty `Lyrics` means Spotify has none for it.
+pub async fn fetch_spotify(
+    session: &librespot::core::session::Session,
+    track_id: &str,
+) -> Result<Lyrics> {
+    let id = librespot::core::SpotifyId::from_base62(track_id)
+        .map_err(|_| anyhow::anyhow!("not a Spotify track id"))?;
+    let body = session
+        .spclient()
+        .get_lyrics(&id)
+        .await
+        .map_err(|error| anyhow::anyhow!("Spotify has no lyrics to give: {error}"))?;
+    if body.len() > MAX_RESPONSE_BYTES {
+        bail!("lyrics answer is too large");
+    }
+    parse_spotify(&body)
+}
+
+/// Reads Spotify's lyrics answer: lines with a start time in milliseconds, or
+/// the same with every start left at zero when they are not timed.
+fn parse_spotify(body: &[u8]) -> Result<Lyrics> {
+    let answer: serde_json::Value =
+        serde_json::from_slice(body).context("unreadable Spotify lyrics")?;
+    let Some(lyrics) = answer.get("lyrics") else {
+        return Ok(Lyrics::default());
+    };
+    let synced = lyrics
+        .get("syncType")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|kind| kind != "UNSYNCED");
+    let mut lines: Vec<Line> = lyrics
+        .get("lines")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|line| {
+            let text = line.get("words")?.as_str()?.trim().to_owned();
+            let start_ms = if synced {
+                line.get("startTimeMs")?.as_str()?.parse().ok()?
+            } else {
+                0
+            };
+            Some(Line { start_ms, text })
+        })
+        .collect();
+    if synced {
+        lines.sort_by_key(|line| line.start_ms);
+    }
+    // Leading and trailing silence markers carry nothing to show.
+    while lines.first().is_some_and(|line| line.text.is_empty()) {
+        lines.remove(0);
+    }
+    while lines.last().is_some_and(|line| line.text.is_empty()) {
+        lines.pop();
+    }
+    Ok(Lyrics {
+        synced: synced && !lines.is_empty(),
+        lines,
+    })
+}
+
 /// Looks a song up. An empty `Lyrics` means the service has none.
 pub async fn fetch(query: &Query) -> Result<Lyrics> {
     let client = client()?;
@@ -338,5 +404,25 @@ mod tests {
         let found = closest(&entries, 180).unwrap();
         assert!(found.synced.is_some());
         assert!(closest(&[entry(300.0, true)], 180).is_none());
+    }
+
+    #[test]
+    fn spotify_lyrics_become_timed_lines_or_plain_ones() {
+        let timed = br#"{"lyrics":{"syncType":"LINE_SYNCED","lines":[
+            {"startTimeMs":"12380","words":"Run baby, run baby"},
+            {"startTimeMs":"4950","words":"(It's a place to go)"},
+            {"startTimeMs":"20000","words":""}]}}"#;
+        let lyrics = parse_spotify(timed).unwrap();
+        assert!(lyrics.synced);
+        assert_eq!(lyrics.lines.len(), 2, "the empty last line is dropped");
+        assert_eq!(lyrics.lines[0].start_ms, 4950, "lines are in order");
+        assert_eq!(lyrics.current(13_000), Some(1));
+
+        let plain = br#"{"lyrics":{"syncType":"UNSYNCED","lines":[
+            {"startTimeMs":"0","words":"One"},{"startTimeMs":"0","words":"Two"}]}}"#;
+        let lyrics = parse_spotify(plain).unwrap();
+        assert!(!lyrics.synced);
+        assert_eq!(lyrics.lines.len(), 2);
+        assert!(parse_spotify(br#"{}"#).unwrap().is_empty());
     }
 }

@@ -293,6 +293,11 @@ impl LyricsPane {
         }
         self.state = State::Loading;
         let query = Query {
+            spotify_id: track
+                .spotify_uri
+                .as_deref()
+                .and_then(|uri| uri.strip_prefix("spotify:track:"))
+                .map(str::to_owned),
             title: track.title.to_string(),
             artist: track.artists.first().map_or_else(
                 || track.artist.to_string(),

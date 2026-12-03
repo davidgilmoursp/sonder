@@ -1584,10 +1584,12 @@ impl Worker {
                 Ok(())
             }
             BackendCommand::LoadLyrics { query, mut respond } => {
+                let session = self.playback_session();
+                let store = self.store.clone();
                 // Skipping on drops the receiver, which ends the request.
                 tokio::spawn(async move {
                     tokio::select! {
-                        result = crate::lyrics::fetch(&query) => {
+                        result = lyrics_for(&query, session, &store) => {
                             let _ = respond.send(result);
                         }
                         () = respond.closed() => {}
@@ -4210,6 +4212,59 @@ async fn fresh_new_releases(
     .await?;
     let cutoff = crate::spotify::release_cutoff(crate::model::NEW_RELEASE_DAYS);
     crate::made_for_you::session_new_releases(&session, &artists, &cutoff).await
+}
+
+/// Found lyrics are kept this long; a song's words do not change.
+const LYRICS_CACHE_SECONDS: u64 = 30 * 24 * 60 * 60;
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
+}
+
+/// A song's lyrics: from the saved copy, else Spotify's own through the
+/// playback session (one small request), else the open LRCLIB service. Only
+/// lyrics that were found are saved, so a song gains them when a service adds
+/// them.
+async fn lyrics_for(
+    query: &crate::lyrics::Query,
+    session: Option<librespot::core::session::Session>,
+    store: &BlockingStore,
+) -> Result<crate::lyrics::Lyrics> {
+    let key = query.spotify_id.as_ref().map(|id| format!("lyrics:{id}"));
+    if let Some(key) = &key
+        && let Some((saved_at, json)) = store.cached_json(key.clone()).await.ok().flatten()
+        && unix_now().saturating_sub(saved_at) < LYRICS_CACHE_SECONDS
+        && let Ok(found) = serde_json::from_str::<crate::lyrics::Lyrics>(&json)
+        && !found.is_empty()
+    {
+        return Ok(found);
+    }
+    let mut found = crate::lyrics::Lyrics::default();
+    if let (Some(session), Some(id)) = (&session, &query.spotify_id) {
+        match tokio::time::timeout(
+            Duration::from_secs(5),
+            crate::lyrics::fetch_spotify(session, id),
+        )
+        .await
+        {
+            Ok(Ok(lyrics)) => found = lyrics,
+            Ok(Err(error)) => log::debug!("lyrics: Spotify had none: {error:#}"),
+            Err(_) => log::debug!("lyrics: Spotify was too slow"),
+        }
+    }
+    if found.is_empty() {
+        found = crate::lyrics::fetch(query).await?;
+    }
+    if let Some(key) = key
+        && !found.is_empty()
+        && let Ok(json) = serde_json::to_string(&found)
+        && let Err(error) = store.set_cached_json(key, json).await
+    {
+        log::warn!("could not save lyrics: {error:#}");
+    }
+    Ok(found)
 }
 
 /// Hands one answer to everyone who asked for the same search.
