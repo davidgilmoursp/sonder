@@ -2730,6 +2730,25 @@ fn tracks_use_double_click_and_liked_songs_have_no_column_titles() {
     fixture.no_commands();
 }
 
+#[test]
+fn double_clicking_the_song_that_is_playing_starts_it_again_from_the_top() {
+    let mut fixture = Fixture::new(false);
+    fixture.player_event(BackendEvent::PlaybackContext {
+        current: track(1),
+        next: vec![],
+    });
+    fixture.player_event(BackendEvent::Playing {
+        spotify_uri: "spotify:track:track-1".into(),
+    });
+    while fixture.backend.commands.try_recv().is_ok() {}
+    fixture.update(|window, cx| window.double_click(("spotify-track", 1usize), cx));
+    assert!(matches!(
+        fixture.backend.commands.try_recv().unwrap(),
+        BackendCommand::Seek(0)
+    ));
+    fixture.no_commands();
+}
+
 fn paged_playlist() -> model::Playlist {
     model::Playlist { provider: model::Provider::Spotify, source_id: "large-playlist".into(), name: "A very long playlist name that should stay inside the sidebar without widening the window".into(), owner: "Owner".into(), track_count: 1000, artwork_url: None }
 }

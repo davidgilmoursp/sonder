@@ -346,6 +346,9 @@ impl TrackList {
             )
             .menu(menu)
             .on_play(cx.listener(move |this, _, _, cx| this.play_from(index, cx)))
+            .on_restart(cx.listener(|this, _, _, cx| {
+                this.player.update(cx, |player, cx| player.restart(cx));
+            }))
             .context_menu(
                 self.menu_position,
                 cx.listener(move |this, event: &gpui_kit::MouseDownEvent, _, cx| {

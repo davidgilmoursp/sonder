@@ -228,6 +228,8 @@ pub(super) struct TrackRow {
     /// Anchored to the pointer while the context menu is open.
     menu: Option<AnyElement>,
     on_play: Option<RowCallback>,
+    /// Double click on the song that is already playing.
+    on_restart: Option<RowCallback>,
     on_navigate: Option<NavigationCallback>,
     on_context_menu: Option<ContextCallback>,
     hover_transition: Option<components::HoverTransition>,
@@ -260,6 +262,7 @@ impl TrackRow {
             on_toggle_playback: None,
             menu: None,
             on_play: None,
+            on_restart: None,
             on_navigate: None,
             on_context_menu: None,
             hover_transition: None,
@@ -329,6 +332,14 @@ impl TrackRow {
 
     pub(super) fn menu(mut self, menu: Option<AnyElement>) -> Self {
         self.menu = menu;
+        self
+    }
+
+    pub(super) fn on_restart(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_restart = Some(Rc::new(handler));
         self
     }
 
@@ -501,6 +512,7 @@ impl RenderOnce for TrackRow {
             )
         });
         let on_play = self.on_play;
+        let on_restart = self.on_restart;
         let row = components::row_button(palette, ("spotify-track", index))
             .test_support()
             .group("track-row")
@@ -723,6 +735,13 @@ impl RenderOnce for TrackRow {
             .when_some(on_play.filter(|_| !self.current), |row, handler| {
                 row.on_click(move |event, window, cx| {
                     if event.is_keyboard() || event.click_count() == 2 {
+                        handler(event, window, cx);
+                    }
+                })
+            })
+            .when_some(on_restart.filter(|_| self.current), |row, handler| {
+                row.on_click(move |event, window, cx| {
+                    if !event.is_keyboard() && event.click_count() == 2 {
                         handler(event, window, cx);
                     }
                 })

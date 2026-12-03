@@ -28,6 +28,10 @@ use crate::{
 const CATALOG_TIMEOUT_SECONDS: u64 = 30;
 /// How long a saved "new from your top artists" answer is reused.
 const NEW_RELEASES_CACHE_SECONDS: u64 = 12 * 60 * 60;
+/// Top and followed artists move slowly, so the two Web API requests that name
+/// them are made about once a day.
+const RELEASE_ARTISTS_KEY: &str = "release-artists";
+const RELEASE_ARTISTS_SECONDS: u64 = 24 * 60 * 60;
 /// Top artists and tracks move slowly, so a launch reuses the last answer.
 const HOME_CACHE_SECONDS: u64 = 6 * 60 * 60;
 /// How long the Profile page keeps the last plays Spotify reported.
@@ -3412,7 +3416,7 @@ impl CatalogFetches {
             respond,
             "Spotify new releases",
             async move {
-                // One sweep is a dozen requests, so launches, Home visits and
+                // A fresh read still takes a few requests, so launches, Home visits and
                 // the release watch all share the saved answer for a while.
                 let saved = store.new_releases_cache().await.ok().flatten();
                 let now = std::time::SystemTime::now()
@@ -3423,7 +3427,7 @@ impl CatalogFetches {
                 {
                     return Ok(albums.clone());
                 }
-                match spotify.new_from_top_artists(session).await {
+                match fresh_new_releases(&spotify, session, &store).await {
                     Ok(albums) => {
                         if let Err(error) = store.set_new_releases_cache(albums.clone()).await {
                             log::warn!("could not save new releases: {error:#}");
@@ -3512,33 +3516,25 @@ impl CatalogFetches {
         respond: Reply<crate::model::CatalogSearchResults>,
     ) {
         Self::start(&mut self.search, respond, "Spotify search", async move {
-            match spotify.search_catalog(&query).await {
-                Err(error)
-                    if matches!(
-                        crate::spotify::classify_error(&error),
-                        crate::spotify::ErrorKind::RateLimited { .. }
-                    ) =>
-                {
-                    // The Web API is limited, but playback is not: ask the
-                    // way Spotify's own clients do, through the session.
-                    let Some(session) = session else {
-                        return Err(error);
-                    };
-                    match crate::private_search::search(&session, &query).await {
-                        Ok(results) => {
-                            log::info!("search: answered through the playback session");
-                            Ok(results)
-                        }
-                        Err(private) => {
-                            log::warn!(
-                                "search: the playback session could not answer: {private:#}"
-                            );
-                            Err(error)
-                        }
+            if let Some(results) = spotify.cached_search(&query) {
+                return Ok(results);
+            }
+            // Spotify's own clients search through the playback session, and
+            // that answer is ranked for this listener (the artists they play
+            // come first). It is also one request that needs no Web API slot.
+            // The Web API only answers when the session cannot.
+            if let Some(session) = session {
+                match crate::private_search::search(&session, &query).await {
+                    Ok(results) => {
+                        spotify.remember_search(&query, &results);
+                        return Ok(results);
+                    }
+                    Err(error) => {
+                        log::warn!("search: the playback session could not answer: {error:#}")
                     }
                 }
-                other => other,
             }
+            spotify.search_catalog(&query).await
         });
     }
 
@@ -4016,6 +4012,28 @@ async fn dismiss_suggestion(store: &BlockingStore, source_id: String) {
     {
         log::warn!("could not remember a dismissed suggestion: {error:#}");
     }
+}
+
+/// Recent releases from the listener's top and followed artists. The artists
+/// come from a day-old saved list, and the releases from two batched reads
+/// through the playback session: one for every artist, one for every album.
+async fn fresh_new_releases(
+    spotify: &Spotify,
+    session: Option<librespot::core::session::Session>,
+    store: &BlockingStore,
+) -> Result<Vec<Album>> {
+    // No per-artist Web API sweep stands in for a missing session: it costs a
+    // dozen paced requests. The page asks again once playback has connected.
+    let session = session.ok_or(crate::made_for_you::PlaybackNotConnected)?;
+    let artists = saved_or_fetch(
+        store,
+        RELEASE_ARTISTS_KEY.to_owned(),
+        RELEASE_ARTISTS_SECONDS,
+        spotify.release_artist_ids(),
+    )
+    .await?;
+    let cutoff = crate::spotify::release_cutoff(crate::model::NEW_RELEASE_DAYS);
+    crate::made_for_you::session_new_releases(&session, &artists, &cutoff).await
 }
 
 /// A saved answer of any age, or nothing when there is none or it cannot be read.

@@ -103,6 +103,8 @@ pub(super) struct HomePage {
     releases: Option<Releases>,
     releases_loading: bool,
     releases_request: Option<gpui_kit::Task<()>>,
+    /// Retries so far while playback was not yet connected.
+    releases_waits: u32,
     mixes: Option<Mixes>,
     mixes_loading: bool,
     /// When the last read failed, so the next visit does not retry at once.
@@ -148,6 +150,7 @@ impl HomePage {
             releases: None,
             releases_loading: false,
             releases_request: None,
+            releases_waits: 0,
             mixes: None,
             mixes_loading: false,
             mixes_failed_at: None,
@@ -200,6 +203,7 @@ impl HomePage {
         self.releases = None;
         self.releases_loading = false;
         self.releases_request = None;
+        self.releases_waits = 0;
         self.mixes = None;
         self.mixes_loading = false;
         self.mixes_failed_at = None;
@@ -255,17 +259,42 @@ impl HomePage {
                 page.releases_loading = false;
                 match result {
                     Ok(mut albums) => {
+                        page.releases_waits = 0;
                         albums.truncate(model::NEW_RELEASE_LIMIT);
                         page.releases = Some(Releases {
                             albums: albums.into(),
                             loaded_at: SystemTime::now(),
                         });
                     }
+                    // Playback is still connecting, as just after launch: look
+                    // again shortly instead of leaving the shelf out.
+                    Err(error)
+                        if error.contains(crate::made_for_you::PlaybackNotConnected::MESSAGE) =>
+                    {
+                        log::info!("home: new releases are waiting for playback to connect");
+                        page.retry_releases_soon(cx);
+                    }
                     // A missing section is better than an error banner for
                     // something Home can do without; try again on the next visit.
                     Err(error) => log::warn!("home: could not load new releases: {error}"),
                 }
                 cx.notify();
+            });
+        }));
+    }
+
+    /// Asks for the releases again in a moment, while playback connects.
+    fn retry_releases_soon(&mut self, cx: &mut Context<Self>) {
+        if self.releases_waits >= MIXES_WAITS {
+            self.releases_waits = 0;
+            return;
+        }
+        self.releases_waits += 1;
+        self.releases_request = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(MIXES_WAIT).await;
+            let _ = this.update(cx, |page, cx| {
+                page.releases_request = None;
+                page.load_releases_if_needed(cx);
             });
         }));
     }

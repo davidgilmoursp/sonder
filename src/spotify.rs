@@ -4,7 +4,7 @@ use std::sync::{
 };
 
 use anyhow::{Context as _, Result, anyhow, bail};
-use futures::{StreamExt as _, TryStreamExt};
+use futures::TryStreamExt;
 use gpui_kit::SharedString;
 use keyring::Entry;
 use rspotify::{
@@ -626,18 +626,20 @@ impl Spotify {
         Ok(())
     }
 
-    pub async fn search_catalog(&self, query: &str) -> Result<crate::model::CatalogSearchResults> {
+    /// A search answered lately, from memory.
+    pub fn cached_search(&self, query: &str) -> Option<crate::model::CatalogSearchResults> {
         let key = query.trim().to_lowercase();
-        let saved = self.search_cache.lock().ok().and_then(|cache| {
+        self.search_cache.lock().ok().and_then(|cache| {
             cache
                 .iter()
                 .find(|(asked, at, _)| *asked == key && at.elapsed() < SEARCH_CACHE_REUSE)
                 .map(|(_, _, results)| results.clone())
-        });
-        if let Some(results) = saved {
-            return Ok(results);
-        }
-        let results = self.fetch_search(query).await?;
+        })
+    }
+
+    /// Keeps an answer so the same search is free for a while.
+    pub fn remember_search(&self, query: &str, results: &crate::model::CatalogSearchResults) {
+        let key = query.trim().to_lowercase();
         if let Ok(mut cache) = self.search_cache.lock() {
             cache.retain(|(asked, _, _)| *asked != key);
             cache.push((key, std::time::Instant::now(), results.clone()));
@@ -645,6 +647,15 @@ impl Spotify {
                 cache.remove(0);
             }
         }
+    }
+
+    /// The Web API's answer, which is not tuned to the listener.
+    pub async fn search_catalog(&self, query: &str) -> Result<crate::model::CatalogSearchResults> {
+        if let Some(results) = self.cached_search(query) {
+            return Ok(results);
+        }
+        let results = self.fetch_search(query).await?;
+        self.remember_search(query, &results);
         Ok(results)
     }
 
@@ -845,119 +856,34 @@ impl Spotify {
         }
     }
 
-    /// Recent albums and singles from the artists the listener plays most.
-    /// Spotify's own "new releases" feed is gone, so this asks each of the top
-    /// artists for their latest releases, a few at a time. With a playback
-    /// session, one batched metadata read answers for every artist at once; the
-    /// per-artist sweep is only the fallback.
-    pub async fn new_from_top_artists(
-        &self,
-        session: Option<librespot::core::session::Session>,
-    ) -> Result<Vec<Album>> {
+    /// The artists new releases are looked up for: the listener's top ones,
+    /// then followed ones they do not play much. Two Web API requests, asked
+    /// together; the release read itself goes through the playback session.
+    pub async fn release_artist_ids(&self) -> Result<Vec<String>> {
         self.gated(async {
             self.require_top_read().await?;
-            let top = self.top_artists().await?;
+            let (top, followed) = tokio::join!(self.top_artists(), self.followed_artists());
+            let top = top?;
             let mut artists: Vec<TopArtist> = top
                 .iter()
                 .take(crate::model::NEW_RELEASE_ARTISTS)
                 .cloned()
                 .collect();
             // Artists followed but not played much still put out music.
-            for followed in self.followed_artists().await? {
+            for artist in followed? {
                 if artists.len()
                     >= crate::model::NEW_RELEASE_ARTISTS + crate::model::NEW_RELEASE_FOLLOWED
                 {
                     break;
                 }
-                if !artists.iter().any(|known| known.id == followed.id) {
-                    artists.push(followed);
+                if !artists.iter().any(|known| known.id == artist.id) {
+                    artists.push(artist);
                 }
             }
-            let cutoff = release_cutoff(crate::model::NEW_RELEASE_DAYS);
-            if let Some(session) = session {
-                let ids: Vec<String> = artists
-                    .iter()
-                    .map(|artist| artist.id.id().to_owned())
-                    .collect();
-                match crate::made_for_you::session_new_releases(&session, &ids, &cutoff).await {
-                    Ok(albums) => return Ok(albums),
-                    Err(error) => log::warn!(
-                        "new releases: the playback session could not answer, \
-                         asking Spotify artist by artist: {error:#}"
-                    ),
-                }
-            }
-            // Once Spotify says "slow down", the remaining lookups must not go out.
-            let stopped = AtomicBool::new(false);
-            let stopped = &stopped;
-            let results: Vec<Result<Vec<SimplifiedAlbum>>> =
-                futures::stream::iter(artists.into_iter().map(|artist| async move {
-                    if stopped.load(Ordering::Relaxed) {
-                        return Ok(Vec::new());
-                    }
-                    self.pace().await;
-                    let page = self
-                        .client
-                        .artist_albums_manual(
-                            artist.id,
-                            [AlbumType::Album, AlbumType::Single],
-                            None,
-                            Some(5),
-                            Some(0),
-                        )
-                        .await
-                        .context("could not load Spotify artist releases");
-                    if let Err(error) = &page
-                        && matches!(classify_error(error), ErrorKind::RateLimited { .. })
-                    {
-                        stopped.store(true, Ordering::Relaxed);
-                    }
-                    Ok(page?.items)
-                }))
-                .buffer_unordered(2)
-                .collect()
-                .await;
-            let mut first_error = None;
-            let mut albums: Vec<Album> = Vec::new();
-            for result in results {
-                // A rate limit outranks partial results: the gate must hear it.
-                if let Err(error) = &result
-                    && matches!(classify_error(error), ErrorKind::RateLimited { .. })
-                {
-                    return result.map(|_| Vec::new());
-                }
-                match result {
-                    Ok(items) => albums.extend(
-                        items
-                            .into_iter()
-                            .filter_map(convert_simplified_album)
-                            // Only exact dates can be placed in the window.
-                            .filter(|album| {
-                                album
-                                    .release_date
-                                    .as_deref()
-                                    .is_some_and(|date| date.len() == 10 && date >= cutoff.as_str())
-                            }),
-                    ),
-                    Err(error) => {
-                        first_error.get_or_insert(error);
-                    }
-                }
-            }
-            if albums.is_empty()
-                && let Some(error) = first_error
-            {
-                return Err(error);
-            }
-            albums.sort_by(|a, b| {
-                b.release_date
-                    .cmp(&a.release_date)
-                    .then_with(|| a.name.cmp(&b.name))
-            });
-            let mut seen = std::collections::HashSet::new();
-            albums.retain(|album| seen.insert(album.source_id.clone()));
-            albums.truncate(crate::model::NEW_RELEASE_LIMIT);
-            Ok(albums)
+            Ok(artists
+                .iter()
+                .map(|artist| artist.id.id().to_owned())
+                .collect())
         })
         .await
     }
@@ -1825,7 +1751,7 @@ fn joined_artist_names(artists: &[ArtistRef]) -> SharedString {
 }
 
 /// The date `days` ago as `YYYY-MM-DD` (UTC), for comparing with release dates.
-fn release_cutoff(days: u64) -> String {
+pub(crate) fn release_cutoff(days: u64) -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs());

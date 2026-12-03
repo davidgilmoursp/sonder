@@ -708,8 +708,9 @@ pub(crate) async fn session_artist(
 /// Releases fetched per kind (albums, singles) for each artist when scanning
 /// for new music; the session lists a catalogue newest first.
 const SESSION_NEW_PER_KIND: usize = 4;
-/// Albums asked for in one metadata request.
-const SESSION_ALBUM_BATCH: usize = 60;
+/// Albums asked for in one metadata request. Spotify answered 150 at once in
+/// about 120 ms; the Home feed asks for at most 18 artists x 8 albums = 144.
+const SESSION_ALBUM_BATCH: usize = 150;
 
 /// Recent releases from `artist_ids` through the playback session, newest
 /// first, for the Home feed: one request for all the artists and a few for

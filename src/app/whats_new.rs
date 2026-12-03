@@ -41,6 +41,26 @@ const MONTHS: &[Month] = &[
         name: "December 2026",
         days: &[
             Day {
+                date: "Dec 3, 2026",
+                releases: &[Release {
+                    version: "0.8.92",
+                    notes: &[
+                        Note(
+                            Better,
+                            "Search now asks Spotify the way its own app does, so results are ranked for you: type la and The Kid LAROI comes first if he is who you play.",
+                        ),
+                        Note(
+                            Better,
+                            "New releases for you loads in two quick requests instead of about twenty, and the artist list is kept for a day.",
+                        ),
+                        Note(
+                            New,
+                            "Double-click the song that is already playing to start it again from the top.",
+                        ),
+                    ],
+                }],
+            },
+            Day {
                 date: "Dec 2, 2026",
                 releases: &[
                     Release {

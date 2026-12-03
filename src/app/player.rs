@@ -232,6 +232,15 @@ impl Player {
         cx.notify();
     }
 
+    /// Starts the current song again from the top, playing even if it was paused.
+    pub(super) fn restart(&mut self, cx: &mut Context<Self>) {
+        if self.now_playing.is_none() {
+            return;
+        }
+        self.seek(0, cx);
+        self.set_playing(true, cx);
+    }
+
     /// Moves to `playing`, doing nothing if playback is already in that state.
     pub(super) fn set_playing(&mut self, playing: bool, cx: &mut Context<Self>) {
         if self.playing != playing {
