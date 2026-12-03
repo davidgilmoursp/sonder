@@ -171,10 +171,8 @@ mod tests {
         let ids: Vec<_> = found.iter().map(|m| m.source_id.to_string()).collect();
         assert_eq!(ids[0], starts.source_id, "{ids:?}");
         assert_eq!(ids.len(), 3);
-        assert_eq!(
-            ids[2], contains.source_id,
-            "a word inside a title is weakest"
-        );
+        assert_eq!(ids[1], contains.source_id, "a word in a title comes next");
+        assert_eq!(ids[2], artist_only.source_id, "the artist alone is weakest");
     }
 
     #[test]
