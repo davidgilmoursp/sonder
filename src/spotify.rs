@@ -4,7 +4,6 @@ use std::sync::{
 };
 
 use anyhow::{Context as _, Result, anyhow, bail};
-use futures::TryStreamExt;
 use gpui_kit::SharedString;
 use keyring::Entry;
 use rspotify::{
@@ -1378,10 +1377,12 @@ impl Spotify {
     /// `ranked` is the artist's popular tracks as the playback session read
     /// them, in Spotify's order; without it the Web API and then a search are
     /// the fallbacks, and neither matches what Spotify's apps show.
+    /// `ranked` is the popular songs when the playback session already
+    /// supplied them in Spotify's own order.
     pub async fn artist(
         &self,
         source_id: &str,
-        ranked: Option<Vec<String>>,
+        ranked: Option<Vec<Track>>,
     ) -> Result<(Artist, Vec<Track>, crate::model::ArtistAlbumPage)> {
         self.gated(self.artist_request(source_id, ranked)).await
     }
@@ -1389,15 +1390,19 @@ impl Spotify {
     async fn artist_request(
         &self,
         source_id: &str,
-        ranked: Option<Vec<String>>,
+        ranked: Option<Vec<Track>>,
     ) -> Result<(Artist, Vec<Track>, crate::model::ArtistAlbumPage)> {
         let artist_id = ArtistId::from_id(source_id)?;
-        let artist = self
-            .client
-            .artist(artist_id.as_ref())
-            .await
-            .context("could not load Spotify artist metadata")?;
-        let albums = self.artist_albums_request(artist_id.as_ref(), 0).await?;
+        // Two independent requests, asked together.
+        let (artist, albums) = futures::try_join!(
+            async {
+                self.client
+                    .artist(artist_id.as_ref())
+                    .await
+                    .context("could not load Spotify artist metadata")
+            },
+            self.artist_albums_request(artist_id.as_ref(), 0),
+        )?;
         let mut artist = convert_artist(artist);
         if artist.artwork_url.is_none() {
             artist.artwork_url = albums
@@ -1405,15 +1410,8 @@ impl Spotify {
                 .iter()
                 .find_map(|album| album.artwork_url.clone());
         }
-        if let Some(uris) = ranked.filter(|uris| !uris.is_empty()) {
-            // Looked up inside this gated request, so no second gate.
-            let tracks = self
-                .resolve_ranked_tracks(&uris)
-                .await
-                .context("could not load Spotify popular tracks")?;
-            if !tracks.is_empty() {
-                return Ok((artist, tracks, albums));
-            }
+        if let Some(tracks) = ranked.filter(|tracks| !tracks.is_empty()) {
+            return Ok((artist, tracks, albums));
         }
         let tracks = self.artist_popular_tracks(artist_id, &artist).await?;
         Ok((artist, tracks, albums))
@@ -1524,16 +1522,22 @@ impl Spotify {
         let album = self.client.album(album_id.as_ref(), None).await?;
         let album_model = convert_full_album(&album);
         let album_ref = album_ref_from_full(&album);
-        let initial_track_count = album.tracks.items.len();
-        let tracks = if initial_track_count == album.tracks.total as usize {
-            album.tracks.items
-        } else {
-            self.client
-                .album_track(album_id, None)
-                .map_err(anyhow::Error::from)
-                .try_collect()
-                .await?
-        };
+        // The album already carries its first tracks; only the rest are asked
+        // for, from where they stop.
+        let total = album.tracks.total as usize;
+        let mut tracks = album.tracks.items;
+        while tracks.len() < total {
+            self.pace().await;
+            let offset = u32::try_from(tracks.len()).unwrap_or(u32::MAX);
+            let page = self
+                .client
+                .album_track_manual(album_id.as_ref(), None, Some(50), Some(offset))
+                .await?;
+            if page.items.is_empty() {
+                break;
+            }
+            tracks.extend(page.items);
+        }
         let tracks = tracks
             .into_iter()
             .map(|track| convert_simplified_track(track, album_ref.clone()))
@@ -1574,12 +1578,6 @@ impl Spotify {
         concurrency: usize,
     ) -> Result<Vec<Track>> {
         self.gated(self.resolve_tracks_ungated(uris, market, concurrency))
-            .await
-    }
-
-    /// For callers already inside a gated request.
-    async fn resolve_ranked_tracks(&self, uris: &[String]) -> Result<Vec<Track>> {
-        self.resolve_tracks_ungated(uris, Some(Market::FromToken), RESOLVE_CONCURRENCY_WIDE)
             .await
     }
 

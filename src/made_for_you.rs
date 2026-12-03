@@ -488,41 +488,6 @@ pub(crate) async fn session_playlist_page(
     })
 }
 
-/// An artist's popular tracks, in Spotify's own order, for the listener's
-/// country (or the worldwide list). This is the ranking Spotify's apps show;
-/// the Web API's top-tracks call is refused to new apps. Returns track URIs;
-/// the caller resolves their details.
-pub(crate) async fn artist_top_track_uris(
-    session: &Session,
-    source_id: &str,
-) -> Result<Vec<String>> {
-    use librespot::{
-        core::SpotifyUri,
-        metadata::{Artist as SessionArtist, Metadata as _},
-    };
-
-    let uri = SpotifyUri::from_uri(&format!("spotify:artist:{source_id}"))
-        .context("invalid artist id")?;
-    let artist = SessionArtist::get(session, &uri)
-        .await
-        .map_err(|error| anyhow!("the playback session could not read this artist: {error}"))?;
-    let country = session.country();
-    let ranking = artist
-        .top_tracks
-        .iter()
-        .find(|top| !country.is_empty() && top.country == country)
-        .or_else(|| artist.top_tracks.iter().find(|top| top.country == "ZZ"))
-        .or_else(|| artist.top_tracks.iter().find(|top| top.country.is_empty()))
-        .ok_or_else(|| anyhow!("no popular tracks for this market"))?;
-    Ok(ranking
-        .tracks
-        .iter()
-        .filter_map(|uri| uri.to_uri().ok())
-        .filter(|uri| uri.starts_with("spotify:track:"))
-        .take(10)
-        .collect())
-}
-
 /// One metadata request over the playback session for every entity in `uris`
 /// of one `kind`: each answer's URI and raw message bytes, in no set order.
 /// Entities Spotify has no record of are left out.
@@ -650,10 +615,16 @@ pub(crate) async fn session_album(
 
 /// The newest releases fetched per kind when an artist page is read through
 /// the session; the session lists albums by id only.
-const SESSION_ARTIST_RELEASES: usize = 20;
+/// Releases read per kind (albums, singles, compilations). Three kinds of this
+/// many fit in one metadata request.
+const SESSION_ARTIST_RELEASES: usize = 50;
 
 /// An artist page through the playback session, for when the Web API is
 /// rate limited: profile, popular songs and releases in three requests.
+///
+/// The last value says whether every release came with it. An artist with
+/// more than [`SESSION_ARTIST_RELEASES`] of a kind has a longer discography
+/// than one read holds, and the caller may want to page through the Web API.
 pub(crate) async fn session_artist(
     session: &Session,
     source_id: &str,
@@ -661,6 +632,7 @@ pub(crate) async fn session_artist(
     crate::model::Artist,
     Vec<crate::model::Track>,
     crate::model::ArtistAlbumPage,
+    bool,
 )> {
     use librespot::{
         core::SpotifyUri,
@@ -681,6 +653,9 @@ pub(crate) async fn session_artist(
         .filter(|uri| uri.starts_with("spotify:track:"))
         .take(10)
         .collect();
+    let complete = artist.albums_current().count() <= SESSION_ARTIST_RELEASES
+        && artist.singles_current().count() <= SESSION_ARTIST_RELEASES
+        && artist.compilations_current().count() <= SESSION_ARTIST_RELEASES;
     let releases: Vec<String> = artist
         .albums_current()
         .take(SESSION_ARTIST_RELEASES)
@@ -715,6 +690,7 @@ pub(crate) async fn session_artist(
             next_offset: None,
             total,
         },
+        complete,
     ))
 }
 
@@ -968,9 +944,10 @@ mod session_probe {
                     track.title, track.artist, track.duration_ms
                 );
             }
-            let (artist, popular, page) = super::session_artist(session, "3WrFJ7ztbogyGnTHbHJFl2")
-                .await
-                .unwrap();
+            let (artist, popular, page, _) =
+                super::session_artist(session, "3WrFJ7ztbogyGnTHbHJFl2")
+                    .await
+                    .unwrap();
             println!(
                 "{} {:?} popular {} albums {}",
                 artist.name,

@@ -200,7 +200,7 @@ pub struct PlaylistTrackPage {
 
 /// One artist-discography page. Offsets count raw Spotify entries, including
 /// entries without a usable album ID that are omitted from `albums`.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct ArtistAlbumPage {
     pub albums: Vec<Album>,
     pub next_offset: Option<u32>,

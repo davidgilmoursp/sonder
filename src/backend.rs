@@ -3273,6 +3273,46 @@ async fn wait_for_shutdown(shutdown: &mut tokio::sync::watch::Receiver<bool>) {
     let _ = shutdown.wait_for(|shutdown| *shutdown).await;
 }
 
+/// The last few pages opened, kept for a while so going Back to one costs no
+/// request. Pages change slowly; a listener's own edits (likes, playlist
+/// changes) are drawn over them from the library.
+struct RecentPages<T>(std::sync::Mutex<Vec<(String, std::time::Instant, T)>>);
+
+impl<T> Default for RecentPages<T> {
+    fn default() -> Self {
+        Self(std::sync::Mutex::default())
+    }
+}
+
+impl<T: Clone> RecentPages<T> {
+    const KEEP: usize = 24;
+    const FRESH: Duration = Duration::from_secs(10 * 60);
+
+    fn get(&self, key: &str) -> Option<T> {
+        let pages = self.0.lock().unwrap_or_else(|lock| lock.into_inner());
+        pages
+            .iter()
+            .find(|(saved, at, _)| saved == key && at.elapsed() < Self::FRESH)
+            .map(|(_, _, page)| page.clone())
+    }
+
+    fn put(&self, key: &str, page: &T) {
+        let mut pages = self.0.lock().unwrap_or_else(|lock| lock.into_inner());
+        pages.retain(|(saved, ..)| saved != key);
+        pages.push((key.to_owned(), std::time::Instant::now(), page.clone()));
+        if pages.len() > Self::KEEP {
+            pages.remove(0);
+        }
+    }
+
+    fn clear(&self) {
+        self.0
+            .lock()
+            .unwrap_or_else(|lock| lock.into_inner())
+            .clear();
+    }
+}
+
 type SearchFlights = Arc<
     std::sync::Mutex<
         std::collections::HashMap<String, Vec<Reply<crate::model::CatalogSearchResults>>>,
@@ -3291,6 +3331,8 @@ struct CatalogFetches {
     /// way shares that answer instead of starting over.
     search_tasks: Vec<tokio::task::JoinHandle<()>>,
     search_flights: SearchFlights,
+    artist_pages: Arc<RecentPages<ArtistDetails>>,
+    album_pages: Arc<RecentPages<AlbumDetails>>,
     home: Option<tokio::task::JoinHandle<()>>,
     profile: Option<tokio::task::JoinHandle<()>>,
     profile_saved: Option<tokio::task::JoinHandle<()>>,
@@ -3649,51 +3691,65 @@ impl CatalogFetches {
         source_id: String,
         respond: Reply<ArtistDetails>,
     ) {
+        let pages = self.artist_pages.clone();
         Self::start(
             &mut self.artist,
             respond,
             "Spotify artist request",
             async move {
-                // The playback session knows the ranking Spotify's own apps
-                // show. If it is not connected yet or does not answer in
-                // time, the page uses the Web API instead.
-                let fallback = session.clone();
-                let ranked = match session {
-                    Some(session) => match tokio::time::timeout(
-                        Duration::from_secs(4),
-                        crate::made_for_you::artist_top_track_uris(&session, &source_id),
-                    )
-                    .await
-                    {
-                        Ok(Ok(uris)) => Some(uris),
-                        Ok(Err(error)) => {
-                            log::info!("artist: no session popular tracks: {error:#}");
-                            None
-                        }
-                        Err(_) => None,
-                    },
-                    None => None,
-                };
-                match (spotify.artist(&source_id, ranked).await, fallback) {
-                    (Err(error), Some(session)) if rate_limited(&error) => {
-                        // The Web API is limited, but playback is not.
-                        match crate::made_for_you::session_artist(&session, &source_id).await {
-                            Ok(details) => {
-                                log::info!("artist: answered through the playback session");
-                                Ok(details)
-                            }
-                            Err(private) => {
-                                log::warn!(
-                                    "artist: the playback session could not answer: {private:#}"
-                                );
-                                Err(error)
-                            }
-                        }
-                    }
-                    (result, _) => result,
+                if let Some(details) = pages.get(&source_id) {
+                    return Ok(details);
                 }
+                let result = Self::artist_details(spotify, session, &source_id).await;
+                if let Ok(details) = &result {
+                    pages.put(&source_id, details);
+                }
+                result
             },
         );
+    }
+
+    async fn artist_details(
+        spotify: Spotify,
+        session: Option<librespot::core::session::Session>,
+        source_id: &str,
+    ) -> Result<ArtistDetails> {
+        // The playback session answers the whole page in two batched requests
+        // (the profile and ranking, then the songs and releases together) and
+        // knows the ranking Spotify's own apps show. The Web API takes over
+        // when it is not connected, does not answer in time, or the
+        // discography is too long for one read to hold.
+        let mut partial = None;
+        if let Some(session) = &session {
+            match tokio::time::timeout(
+                Duration::from_secs(6),
+                crate::made_for_you::session_artist(session, source_id),
+            )
+            .await
+            {
+                Ok(Ok((artist, tracks, page, true))) => return Ok((artist, tracks, page)),
+                Ok(Ok(answer)) => partial = Some(answer),
+                Ok(Err(error)) => {
+                    log::info!("artist: the playback session did not answer: {error:#}");
+                }
+                Err(_) => log::info!("artist: the playback session was too slow"),
+            }
+        }
+        let ranked = partial
+            .as_ref()
+            .map(|(_, tracks, ..)| tracks.clone())
+            .filter(|tracks| !tracks.is_empty());
+        match spotify.artist(source_id, ranked).await {
+            Err(error) if rate_limited(&error) => match partial {
+                // The Web API is limited, but playback is not.
+                Some((artist, tracks, page, _)) => {
+                    log::info!("artist: answered through the playback session");
+                    Ok((artist, tracks, page))
+                }
+                None => Err(error),
+            },
+            result => result,
+        }
     }
 
     fn artist_listeners(
@@ -3735,13 +3791,17 @@ impl CatalogFetches {
         source_id: String,
         respond: Reply<AlbumDetails>,
     ) {
+        let pages = self.album_pages.clone();
         Self::start(
             &mut self.album,
             respond,
             "Spotify album request",
             async move {
+                if let Some(details) = pages.get(&source_id) {
+                    return Ok(details);
+                }
                 let result = spotify.album(&source_id).await;
-                match (result, session) {
+                let result = match (result, session) {
                     (Err(error), Some(session)) if rate_limited(&error) => {
                         // The Web API is limited, but playback is not.
                         match crate::made_for_you::session_album(&session, &source_id).await {
@@ -3758,7 +3818,11 @@ impl CatalogFetches {
                         }
                     }
                     (result, _) => result,
+                };
+                if let Ok(details) = &result {
+                    pages.put(&source_id, details);
                 }
+                result
             },
         );
     }
@@ -3788,6 +3852,8 @@ impl CatalogFetches {
         abort_task(&mut self.library_write);
         abort_task(&mut self.library);
         abort_task(&mut self.reload);
+        self.artist_pages.clear();
+        self.album_pages.clear();
         for task in self.search_tasks.drain(..) {
             task.abort();
         }
