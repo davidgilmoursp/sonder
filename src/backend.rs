@@ -410,6 +410,8 @@ pub enum BackendCommand {
     },
     SearchCatalog {
         query: String,
+        /// Still being typed, so the last word may be unfinished.
+        live: bool,
         respond: Reply<crate::model::CatalogSearchResults>,
     },
     LoadPlaylist {
@@ -1515,10 +1517,14 @@ impl Worker {
                 dismiss_suggestion(&self.store, source_id).await;
                 Ok(())
             }
-            BackendCommand::SearchCatalog { query, respond } => {
+            BackendCommand::SearchCatalog {
+                query,
+                live,
+                respond,
+            } => {
                 let session = self.playback_session();
                 self.catalog
-                    .search(self.spotify.clone(), session, query, respond);
+                    .search(self.spotify.clone(), session, query, live, respond);
                 Ok(())
             }
             BackendCommand::LoadMadeForYou { force, respond } => {
@@ -3267,6 +3273,12 @@ async fn wait_for_shutdown(shutdown: &mut tokio::sync::watch::Receiver<bool>) {
     let _ = shutdown.wait_for(|shutdown| *shutdown).await;
 }
 
+type SearchFlights = Arc<
+    std::sync::Mutex<
+        std::collections::HashMap<String, Vec<Reply<crate::model::CatalogSearchResults>>>,
+    >,
+>;
+
 /// The in-flight catalog work. Each kind keeps only its newest request:
 /// starting another aborts the previous.
 #[derive(Default)]
@@ -3274,7 +3286,11 @@ struct CatalogFetches {
     library_write: Option<tokio::task::JoinHandle<()>>,
     library: Option<tokio::task::JoinHandle<()>>,
     reload: Option<tokio::task::JoinHandle<()>>,
-    search: Option<tokio::task::JoinHandle<()>>,
+    /// Searches run side by side, one per distinct query: a newer query does
+    /// not abort an older one, and asking again for a query already on its
+    /// way shares that answer instead of starting over.
+    search_tasks: Vec<tokio::task::JoinHandle<()>>,
+    search_flights: SearchFlights,
     home: Option<tokio::task::JoinHandle<()>>,
     profile: Option<tokio::task::JoinHandle<()>>,
     profile_saved: Option<tokio::task::JoinHandle<()>>,
@@ -3519,29 +3535,55 @@ impl CatalogFetches {
         spotify: Spotify,
         session: Option<librespot::core::session::Session>,
         query: String,
+        live: bool,
         respond: Reply<crate::model::CatalogSearchResults>,
     ) {
-        Self::start(&mut self.search, respond, "Spotify search", async move {
-            if let Some(results) = spotify.cached_search(&query) {
-                return Ok(results);
+        let key = query.trim().to_lowercase();
+        {
+            let mut flights = self
+                .search_flights
+                .lock()
+                .unwrap_or_else(|lock| lock.into_inner());
+            // The same query is already on its way: share its answer.
+            if let Some(waiting) = flights.get_mut(&key) {
+                waiting.push(respond);
+                return;
             }
-            // Spotify's own clients search through the playback session, and
-            // that answer is ranked for this listener (the artists they play
-            // come first). It is also one request that needs no Web API slot.
-            // The Web API only answers when the session cannot.
-            if let Some(session) = session {
-                match crate::private_search::search(&session, &query).await {
-                    Ok(results) => {
-                        spotify.remember_search(&query, &results);
-                        return Ok(results);
-                    }
-                    Err(error) => {
-                        log::warn!("search: the playback session could not answer: {error:#}")
+            flights.insert(key.clone(), vec![respond]);
+        }
+        let flights = self.search_flights.clone();
+        self.search_tasks.retain(|task| !task.is_finished());
+        self.search_tasks.push(tokio::spawn(async move {
+            let result = run_with_timeout(CATALOG_TIMEOUT_SECONDS, "Spotify search", async {
+                if let Some(results) = spotify.cached_search(&query) {
+                    return Ok(results);
+                }
+                // Spotify's own clients search through the playback session,
+                // and that answer is ranked for this listener (the artists
+                // they play come first, and it names a top result). It is also
+                // one request that needs no Web API slot. The Web API only
+                // answers when the session cannot.
+                if let Some(session) = session {
+                    match crate::private_search::search(&session, &query, live).await {
+                        Ok(results) => {
+                            spotify.remember_search(&query, &results);
+                            return Ok(results);
+                        }
+                        Err(error) => {
+                            log::warn!("search: the playback session could not answer: {error:#}")
+                        }
                     }
                 }
-            }
-            spotify.search_catalog(&query).await
-        });
+                spotify.search_catalog(&query).await
+            })
+            .await;
+            let waiting = flights
+                .lock()
+                .unwrap_or_else(|lock| lock.into_inner())
+                .remove(&key)
+                .unwrap_or_default();
+            deliver_search(waiting, result);
+        }));
     }
 
     fn playlist(
@@ -3746,7 +3788,13 @@ impl CatalogFetches {
         abort_task(&mut self.library_write);
         abort_task(&mut self.library);
         abort_task(&mut self.reload);
-        abort_task(&mut self.search);
+        for task in self.search_tasks.drain(..) {
+            task.abort();
+        }
+        self.search_flights
+            .lock()
+            .unwrap_or_else(|lock| lock.into_inner())
+            .clear();
         abort_task(&mut self.home);
         abort_task(&mut self.profile);
         abort_task(&mut self.profile_saved);
@@ -4040,6 +4088,24 @@ async fn fresh_new_releases(
     .await?;
     let cutoff = crate::spotify::release_cutoff(crate::model::NEW_RELEASE_DAYS);
     crate::made_for_you::session_new_releases(&session, &artists, &cutoff).await
+}
+
+/// Hands one answer to everyone who asked for the same search.
+fn deliver_search(
+    waiting: Vec<Reply<crate::model::CatalogSearchResults>>,
+    result: Result<crate::model::CatalogSearchResults>,
+) {
+    let mut waiting = waiting.into_iter();
+    let Some(last) = waiting.next_back() else {
+        return;
+    };
+    for respond in waiting {
+        let _ = respond.send(match &result {
+            Ok(results) => Ok(results.clone()),
+            Err(error) => Err(anyhow!("{error:#}")),
+        });
+    }
+    let _ = last.send(result);
 }
 
 /// A saved answer of any age, or nothing when there is none or it cannot be read.

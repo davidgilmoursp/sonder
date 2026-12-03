@@ -17,7 +17,9 @@ pub(super) enum ToolbarEvent {
 
 /// How long typing must pause, and how many letters it needs, before the
 /// dropdown asks Spotify. Answers are saved per query, so Enter reuses them.
-const LIVE_SEARCH_PAUSE: Duration = Duration::from_millis(500);
+/// Typing this long without a new letter asks Spotify. The answer comes through
+/// the playback session, which does not spend the Web API's request budget.
+const LIVE_SEARCH_PAUSE: Duration = Duration::from_millis(220);
 const LIVE_SEARCH_MIN_CHARS: usize = 3;
 
 /// One Spotify answer offered under "On Spotify".
@@ -31,10 +33,22 @@ enum LiveResult {
 impl LiveResult {
     /// The few best matches: one artist, two albums, two songs.
     fn pick(results: model::CatalogSearchResults) -> Vec<Self> {
+        let top = results.top.clone();
         let mut live = Vec::new();
         live.extend(results.artists.into_iter().take(1).map(Self::Artist));
         live.extend(results.albums.into_iter().take(2).map(Self::Album));
         live.extend(results.tracks.into_iter().take(2).map(Self::Track));
+        // Spotify's own pick for this listener goes first.
+        if let Some(top) = top
+            && let Some(index) = live.iter().position(|found| match (found, &top) {
+                (Self::Artist(artist), model::SearchTop::Artist(id)) => artist.source_id == *id,
+                (Self::Album(album), model::SearchTop::Album(id)) => album.source_id == *id,
+                (Self::Track(track), model::SearchTop::Track(id)) => track.source_id == *id,
+                _ => false,
+            })
+        {
+            live[..=index].rotate_right(1);
+        }
         live
     }
 
@@ -219,6 +233,7 @@ impl Toolbar {
                 library.favorites().clone(),
                 library.recently_played().clone(),
                 library.liked_tracks().clone(),
+                library.local_tracks().clone(),
             ],
         );
         self.suggestion_query = "Song".into();
@@ -247,6 +262,7 @@ impl Toolbar {
             }],
             // Not in Liked Songs, so its heart shows empty.
             tracks: vec![test_support::track(100)],
+            top: None,
         });
         self.search_row = true;
         self.suggestion_selection = Some(1);
@@ -319,18 +335,23 @@ impl Toolbar {
     }
 
     fn queue_suggestions(&mut self, query: &str, cx: &mut Context<Self>) {
-        self.dismiss_suggestions(cx);
         self.suggestion_query = query.trim().chars().take(96).collect();
         if self.suggestion_query.chars().count() < 2 {
+            self.dismiss_suggestions(cx);
             return;
         }
+        // The rows already showing stay until the new ones replace them, so the
+        // list does not blank and redraw with every letter typed.
+        self.suggestion_task = None;
+        self.live_task = None;
+        self.suggestion_selection = None;
         let query = self.suggestion_query.clone();
         if query.chars().count() >= LIVE_SEARCH_MIN_CHARS {
             self.queue_live(query.clone(), cx);
         }
         self.suggestion_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
-                .timer(Duration::from_millis(120))
+                .timer(Duration::from_millis(16))
                 .await;
             let Ok(sources) = this.update(cx, |toolbar, cx| {
                 let library = toolbar.library.read(cx);
@@ -338,6 +359,7 @@ impl Toolbar {
                     library.favorites().clone(),
                     library.recently_played().clone(),
                     library.liked_tracks().clone(),
+                    library.local_tracks().clone(),
                 ]
             }) else {
                 return;
@@ -363,6 +385,7 @@ impl Toolbar {
             let Ok(reply) = this.update(cx, |toolbar, _| {
                 catalog::request(&toolbar.backend, |respond| BackendCommand::SearchCatalog {
                     query,
+                    live: true,
                     respond,
                 })
             }) else {

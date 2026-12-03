@@ -178,6 +178,7 @@ pub(super) fn gallery_results() -> model::CatalogSearchResults {
         })
         .collect(),
         tracks: (0..10).map(track).collect(),
+        top: None,
     }
 }
 

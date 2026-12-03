@@ -395,7 +395,7 @@ fn the_dropdown_asks_spotify_after_a_pause_and_opens_a_result() {
     fixture.no_commands();
     fixture.cx.advance_clock(Duration::from_millis(500));
     fixture.cx.run_until_parked();
-    let BackendCommand::SearchCatalog { query, respond } =
+    let BackendCommand::SearchCatalog { query, respond, .. } =
         fixture.backend.commands.try_recv().unwrap()
     else {
         panic!("expected one live search")
@@ -413,6 +413,7 @@ fn the_dropdown_asks_spotify_after_a_pause_and_opens_a_result() {
             }],
             tracks: vec![],
             albums: vec![],
+            top: None,
         }))
         .unwrap();
     fixture.cx.run_until_parked();
@@ -444,6 +445,7 @@ fn only_spotify_songs_in_the_dropdown_get_a_heart_that_likes_without_playing() {
             artists: vec![],
             albums: vec![],
             tracks: vec![track(100)],
+            top: None,
         }))
         .unwrap();
     fixture.cx.run_until_parked();
@@ -1553,6 +1555,7 @@ fn repeating_the_same_search_does_not_ask_spotify_again() {
             artists: vec![],
             tracks: vec![credited_track()],
             albums: vec![],
+            top: None,
         }))
         .unwrap();
     fixture.update(|_, _| {});
@@ -1591,6 +1594,7 @@ fn search_track_album_links_use_loaded_metadata_without_searching_again() {
             artists: vec![],
             tracks: vec![credited_track()],
             albums: vec![],
+            top: None,
         }))
         .unwrap();
     fixture.update(|_, _| {});
@@ -3652,6 +3656,7 @@ fn search_places_artists_above_tracks_and_opens_the_selected_artist() {
             }],
             tracks: vec![track(0)],
             albums: vec![],
+            top: None,
         }))
         .unwrap();
     fixture.update(|_, _| {});
@@ -3695,6 +3700,7 @@ fn search_filters_narrow_results_and_the_top_result_opens_its_artist() {
             }],
             tracks: vec![track(0)],
             albums: vec![],
+            top: None,
         }))
         .unwrap();
     fixture.update(|_, _| {});

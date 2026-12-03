@@ -343,12 +343,23 @@ impl std::fmt::Display for HomePermissionMissing {
 
 impl std::error::Error for HomePermissionMissing {}
 
+/// The one result Spotify features above the rest, by its Spotify id. It
+/// leads its own list, so it can be found there.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum SearchTop {
+    Artist(String),
+    Album(String),
+    Track(String),
+}
+
 /// Bounded catalog results from one combined Spotify search request.
 #[derive(Clone, Debug, Default)]
 pub struct CatalogSearchResults {
     pub artists: Vec<Artist>,
     pub albums: Vec<Album>,
     pub tracks: Vec<Track>,
+    /// Spotify's own pick for this listener, when it names one.
+    pub top: Option<SearchTop>,
 }
 
 /// What happens when the queue or a song reaches its end.

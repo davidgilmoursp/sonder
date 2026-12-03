@@ -57,6 +57,8 @@ pub(super) struct SearchPage {
     tracks: Arc<[model::Track]>,
     albums: Arc<[model::Album]>,
     artists: Arc<[model::Artist]>,
+    /// What Spotify features first for this listener.
+    top: Option<model::SearchTop>,
     loaded: bool,
     searching: bool,
     error: Option<SharedString>,
@@ -82,6 +84,7 @@ impl SearchPage {
             tracks: Arc::default(),
             albums: Arc::default(),
             artists: Arc::default(),
+            top: None,
             loaded: false,
             searching: false,
             error: None,
@@ -122,7 +125,11 @@ impl SearchPage {
         self.error = None;
         let reply = request(&self.backend, {
             let query = query.clone();
-            |respond| BackendCommand::SearchCatalog { query, respond }
+            |respond| BackendCommand::SearchCatalog {
+                query,
+                live: false,
+                respond,
+            }
         });
         self.request = Some(cx.spawn(async move |this, cx| {
             let result = reply.await;
@@ -139,6 +146,7 @@ impl SearchPage {
                         page.tracks = results.tracks.into();
                         page.albums = results.albums.into();
                         page.artists = results.artists.into();
+                        page.top = results.top;
                         page.error = None;
                         cx.emit(PageEvent::Loaded);
                     }
@@ -169,6 +177,7 @@ impl SearchPage {
         self.tracks = Arc::default();
         self.albums = Arc::default();
         self.artists = Arc::default();
+        self.top = None;
         self.loaded = false;
         self.searching = false;
         self.error = None;
@@ -1731,19 +1740,41 @@ impl SearchPage {
             )
     }
 
-    /// The single best match to feature: an artist or album named exactly like
-    /// the query, else the first artist, else the first album.
+    /// The single best match to feature: the one Spotify names for this
+    /// listener, else an artist or album named exactly like the query, else
+    /// the first artist, else the first album.
     fn top_result(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        #[derive(Clone, Copy)]
         enum Top {
             Artist(usize),
             Album(usize),
+            Track(usize),
         }
         let query = self.results_query.trim().to_lowercase();
-        let top = self
-            .artists
-            .iter()
-            .position(|artist| artist.name.to_lowercase() == query)
-            .map(Top::Artist)
+        let named = self.top.as_ref().and_then(|top| match top {
+            model::SearchTop::Artist(id) => self
+                .artists
+                .iter()
+                .position(|artist| artist.source_id == *id)
+                .map(Top::Artist),
+            model::SearchTop::Album(id) => self
+                .albums
+                .iter()
+                .position(|album| album.source_id == *id)
+                .map(Top::Album),
+            model::SearchTop::Track(id) => self
+                .tracks
+                .iter()
+                .position(|track| track.source_id == *id)
+                .map(Top::Track),
+        });
+        let top = named
+            .or_else(|| {
+                self.artists
+                    .iter()
+                    .position(|artist| artist.name.to_lowercase() == query)
+                    .map(Top::Artist)
+            })
             .or_else(|| {
                 self.albums
                     .iter()
@@ -1763,6 +1794,16 @@ impl SearchPage {
                     artist.artwork_url.clone(),
                     CadenceIcon::Person,
                     Rems(3.),
+                )
+            }
+            Top::Track(index) => {
+                let track = &self.tracks[index];
+                (
+                    track.title.clone(),
+                    format!("Song · {}", track.artist),
+                    track.artwork_url.clone(),
+                    CadenceIcon::MusicNote,
+                    Rems(0.75),
                 )
             }
             Top::Album(index) => {
@@ -1827,6 +1868,12 @@ impl SearchPage {
                                 spotify_uri: artist.spotify_uri.clone(),
                             }));
                         }
+                    }
+                    Top::Track(index) => {
+                        let tracks = this.tracks.clone();
+                        services::AppServices::player(cx).update(cx, |player, cx| {
+                            player.play_context(tracks, index, cx);
+                        });
                     }
                     Top::Album(index) => {
                         if let Some(album) = this.albums.get(index) {

@@ -464,6 +464,7 @@ impl VoicePlay {
                         let results =
                             catalog::request(&backend, |respond| BackendCommand::SearchCatalog {
                                 query: search,
+                                live: false,
                                 respond,
                             })
                             .await

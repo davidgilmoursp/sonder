@@ -660,46 +660,65 @@ impl Spotify {
     }
 
     async fn fetch_search(&self, query: &str) -> Result<crate::model::CatalogSearchResults> {
-        self.gated(async {
-            let results = self
-                .client
-                .search_multiple(
-                    query,
-                    [SearchType::Artist, SearchType::Track, SearchType::Album],
-                    None,
-                    None,
-                    // Five is the largest displayed Gallery section.
-                    Some(5),
-                    None,
-                )
-                .await?;
-            Ok(crate::model::CatalogSearchResults {
-                artists: results
-                    .artists
-                    .into_iter()
-                    .flat_map(|page| page.items)
-                    .take(crate::model::SEARCH_ARTIST_LIMIT)
-                    .map(convert_artist)
-                    .collect(),
-                tracks: results
-                    .tracks
-                    .into_iter()
-                    .flat_map(|page| page.items)
-                    .filter(|track| !track.is_local && track.id.is_some())
-                    .filter_map(|track| convert_track(track).ok())
-                    .filter(Track::is_displayable)
-                    .take(crate::model::SEARCH_TRACK_LIMIT)
-                    .collect(),
-                albums: results
-                    .albums
-                    .into_iter()
-                    .flat_map(|page| page.items)
-                    .filter_map(convert_simplified_album)
-                    .take(crate::model::SEARCH_ALBUM_LIMIT)
-                    .collect(),
+        let mut found = self
+            .gated(async {
+                let results = self
+                    .client
+                    .search_multiple(
+                        query,
+                        [SearchType::Artist, SearchType::Track, SearchType::Album],
+                        None,
+                        None,
+                        // Room to put the listener's artists first before the
+                        // page keeps its few.
+                        Some(10),
+                        None,
+                    )
+                    .await?;
+                Ok(crate::model::CatalogSearchResults {
+                    artists: results
+                        .artists
+                        .into_iter()
+                        .flat_map(|page| page.items)
+                        .map(convert_artist)
+                        .collect(),
+                    tracks: results
+                        .tracks
+                        .into_iter()
+                        .flat_map(|page| page.items)
+                        .filter(|track| !track.is_local && track.id.is_some())
+                        .filter_map(|track| convert_track(track).ok())
+                        .filter(Track::is_displayable)
+                        .collect(),
+                    albums: results
+                        .albums
+                        .into_iter()
+                        .flat_map(|page| page.items)
+                        .filter_map(convert_simplified_album)
+                        .collect(),
+                    top: None,
+                })
             })
-        })
-        .await
+            .await?;
+        // The Web API ranks for everyone. What is already known of this
+        // listener's taste puts their artists first, as Spotify's own answer does.
+        let known: std::collections::HashSet<String> = self
+            .top_artists
+            .lock()
+            .await
+            .as_ref()
+            .map(|(_, artists)| {
+                artists
+                    .iter()
+                    .map(|artist| artist.id.id().to_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        favour_known_artists(&mut found, &known);
+        found.artists.truncate(crate::model::SEARCH_ARTIST_LIMIT);
+        found.tracks.truncate(crate::model::SEARCH_TRACK_LIMIT);
+        found.albums.truncate(crate::model::SEARCH_ALBUM_LIMIT);
+        Ok(found)
     }
 
     /// The listener's most played artists and tracks over `range`.
@@ -1773,6 +1792,34 @@ fn joined_artist_names(artists: &[ArtistRef]) -> SharedString {
         .into()
 }
 
+/// Moves results by artists the listener plays most ahead of the rest, keeping
+/// each group in Spotify's order.
+fn favour_known_artists(
+    results: &mut crate::model::CatalogSearchResults,
+    known: &std::collections::HashSet<String>,
+) {
+    if known.is_empty() {
+        return;
+    }
+    let is_known = |artists: &[ArtistRef]| {
+        artists.iter().any(|artist| {
+            artist
+                .source_id
+                .as_ref()
+                .is_some_and(|id| known.contains(id))
+        })
+    };
+    results
+        .artists
+        .sort_by_key(|artist| !known.contains(&artist.source_id));
+    results
+        .tracks
+        .sort_by_key(|track| !is_known(&track.artists));
+    results
+        .albums
+        .sort_by_key(|album| !is_known(&album.artists));
+}
+
 /// The date `days` ago as `YYYY-MM-DD` (UTC), for comparing with release dates.
 pub(crate) fn release_cutoff(days: u64) -> String {
     let now = std::time::SystemTime::now()
@@ -2260,7 +2307,7 @@ mod tests {
             assert!(request.starts_with("GET /v1/search?"));
             assert!(request.contains("type=artist%2Ctrack%2Calbum"), "{request}");
             assert!(!request.contains("playlist"));
-            assert!(request.contains("limit=5"));
+            assert!(request.contains("limit=10"));
             let artist = serde_json::json!({"external_urls":{}, "href":"", "id":"artist", "images":[], "name":"Artist"});
             let album = serde_json::json!({"album_type":"album", "artists":[artist.clone()], "external_urls":{}, "id":"album", "images":[], "name":"Album", "release_date":"2026"});
             let track = serde_json::json!({

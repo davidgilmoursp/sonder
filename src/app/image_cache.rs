@@ -936,7 +936,7 @@ mod tests {
                 })
                 .collect(),
         );
-        assert_eq!(active.load(Ordering::Relaxed), 2);
+        assert_eq!(active.load(Ordering::Relaxed), IMAGE_WORKERS);
         fixture.clear();
         assert_eq!(
             active.load(Ordering::Relaxed),
@@ -1028,7 +1028,7 @@ mod tests {
         });
         let mut fixture = ArtworkFixture::new(client);
         fixture.load_visible(
-            (0..12)
+            (0..IMAGE_WORKERS * 2)
                 .map(|i| {
                     (
                         Resource::Uri(format!("https://example.test/old-{i}.png").into()),
@@ -1039,7 +1039,7 @@ mod tests {
         );
         assert_eq!(active.lock().unwrap().len(), IMAGE_WORKERS);
         fixture.load_visible(
-            (0..4)
+            (0..IMAGE_WORKERS + 2)
                 .map(|i| {
                     (
                         Resource::Uri(format!("https://example.test/new-{i}.png").into()),
@@ -1058,7 +1058,7 @@ mod tests {
         }
         fixture.cx.update(|cx| {
             let cache = fixture.cache.read(cx);
-            assert_eq!(cache.items.len(), 4);
+            assert_eq!(cache.items.len(), IMAGE_WORKERS + 2);
             assert!(cache.visibility_batches.is_empty());
         });
         fixture.clear();
