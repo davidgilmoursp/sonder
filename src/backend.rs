@@ -195,6 +195,11 @@ impl BlockingStore {
             .await
     }
 
+    async fn forget_playlist(&self, source_id: String) -> Result<()> {
+        self.call(move |store| store.forget_playlist(&source_id))
+            .await
+    }
+
     async fn clear_library_cache(&self) -> Result<()> {
         self.call(|store| store.clear_library_cache()).await
     }
@@ -1780,7 +1785,8 @@ impl Worker {
                     if result.is_ok() {
                         // The saved library still lists it, and would bring it
                         // back at the next start until Spotify is asked again.
-                        let _ = store.clear_library_cache().await;
+                        // Only that one playlist leaves the cache.
+                        let _ = store.forget_playlist(playlist_id.clone()).await;
                     }
                     let _ = respond.send(result);
                 });

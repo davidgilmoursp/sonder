@@ -117,6 +117,28 @@ pub(crate) async fn load(session: &Session, web_token: String, force: bool) -> R
     Ok(mixes)
 }
 
+/// The two tokens every private read carries, asked for together: the bearer
+/// token and the client token are independent requests.
+pub(crate) async fn private_tokens(session: &Session) -> Result<(String, String)> {
+    let (token, client_token) = tokio::try_join!(
+        async {
+            session
+                .login5()
+                .auth_token()
+                .await
+                .map_err(|_| anyhow!("could not authorize the playback session"))
+        },
+        async {
+            session
+                .spclient()
+                .client_token()
+                .await
+                .map_err(|_| anyhow!("could not get a client token"))
+        }
+    )?;
+    Ok((token.access_token, client_token))
+}
+
 /// The session announces the account's country a moment after it connects,
 /// and Spotify refuses the query without it. Waits for that, then gives up
 /// as "not connected" so the page asks again later.
@@ -133,17 +155,8 @@ pub(crate) async fn wait_until_ready(session: &Session) -> Result<()> {
 async fn fetch(session: &Session, web_token: &str) -> (Result<HomeMixes>, Option<Duration>) {
     let tokens = async {
         let client = client()?;
-        let token = session
-            .login5()
-            .auth_token()
-            .await
-            .map_err(|_| anyhow!("could not authorize the playback session"))?;
-        let client_token = session
-            .spclient()
-            .client_token()
-            .await
-            .map_err(|_| anyhow!("could not get a client token"))?;
-        Ok::<_, anyhow::Error>((client, token.access_token, client_token))
+        let (token, client_token) = private_tokens(session).await?;
+        Ok::<_, anyhow::Error>((client, token, client_token))
     }
     .await;
     let (client, token, client_token) = match tokens {

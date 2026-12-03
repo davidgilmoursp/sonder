@@ -38,16 +38,7 @@ pub(crate) async fn monthly_listeners(session: &Session, source_id: &str) -> Res
         return Ok(*count);
     }
     crate::made_for_you::wait_until_ready(session).await?;
-    let token = session
-        .login5()
-        .auth_token()
-        .await
-        .map_err(|_| anyhow!("could not authorize the playback session"))?;
-    let client_token = session
-        .spclient()
-        .client_token()
-        .await
-        .map_err(|_| anyhow!("could not get a client token"))?;
+    let (token, client_token) = crate::made_for_you::private_tokens(session).await?;
     let query = json!({
         "operationName": "queryArtistOverview",
         "variables": {
@@ -59,7 +50,7 @@ pub(crate) async fn monthly_listeners(session: &Session, source_id: &str) -> Res
     });
     let response = crate::made_for_you::client()?
         .post(ENDPOINT)
-        .bearer_auth(&token.access_token)
+        .bearer_auth(&token)
         .header("client-token", client_token)
         .header("content-type", "application/json")
         .body(query.to_string())

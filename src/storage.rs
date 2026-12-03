@@ -5,7 +5,7 @@ use std::{
 
 use anyhow::{Context as _, Result};
 use directories::ProjectDirs;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension as _, params};
 
 use crate::{
     local_files::IndexEntry,
@@ -1339,6 +1339,58 @@ impl Store {
         self.replace_library_cache(&[], &[], None)
     }
 
+    /// Takes one playlist out of the saved library and fixes the fingerprint to
+    /// match, so the next start still finds the cache current. Everything else
+    /// saved (liked songs, Home, profile) stays.
+    pub fn forget_playlist(&mut self, source_id: &str) -> Result<()> {
+        let transaction = self.connection.transaction()?;
+        let rows: Vec<(i64, String)> = {
+            let mut statement = transaction
+                .prepare("SELECT position, playlist_json FROM playlists_cache ORDER BY position")?;
+            statement
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<std::result::Result<_, _>>()?
+        };
+        let mut removed = false;
+        for (position, json) in rows {
+            let matches = serde_json::from_str::<Playlist>(&json)
+                .is_ok_and(|playlist| playlist.source_id == source_id);
+            if matches {
+                transaction.execute(
+                    "DELETE FROM playlists_cache WHERE position = ?1",
+                    params![position],
+                )?;
+                removed = true;
+            }
+        }
+        if removed {
+            let fingerprint: Option<LibraryFingerprint> = transaction
+                .query_row(
+                    "SELECT value FROM preferences WHERE key = ?1",
+                    params![LIBRARY_FINGERPRINT_KEY],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?
+                .and_then(|json| serde_json::from_str(&json).ok());
+            if let Some(mut fingerprint) = fingerprint {
+                fingerprint
+                    .playlist_head
+                    .retain(|(id, _, _)| id != source_id);
+                fingerprint.playlist_total = fingerprint.playlist_total.saturating_sub(1);
+                transaction.execute(
+                    "INSERT INTO preferences (key, value) VALUES (?1, ?2)
+                     ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                    params![
+                        LIBRARY_FINGERPRINT_KEY,
+                        serde_json::to_string(&fingerprint)?
+                    ],
+                )?;
+            }
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
     /// A saved answer from Spotify (or another service) and when it was saved
     /// (Unix seconds). Used so a launch can reuse yesterday's top items rather
     /// than ask again. Everything under `cache:` goes with the library cache.
@@ -2046,6 +2098,46 @@ mod tests {
         let cleared = store.cached_library().unwrap();
         assert!(cleared.is_empty());
         assert_eq!(cleared.fingerprint, None);
+    }
+
+    #[test]
+    fn deleting_a_playlist_leaves_the_rest_of_the_saved_library_alone() {
+        let mut store = Store::in_memory().unwrap();
+        let playlist = |id: &str| Playlist {
+            provider: Provider::Spotify,
+            source_id: id.to_owned(),
+            name: id.into(),
+            owner: "me".into(),
+            track_count: 1,
+            artwork_url: None,
+        };
+        let fingerprint = LibraryFingerprint {
+            liked_head: vec!["one".to_owned()],
+            liked_total: 1,
+            playlist_head: vec![
+                ("a".to_owned(), "a".to_owned(), "1".to_owned()),
+                ("b".to_owned(), "b".to_owned(), "2".to_owned()),
+            ],
+            playlist_total: 2,
+        };
+        store
+            .replace_library_cache(
+                &[track("one")],
+                &[playlist("a"), playlist("b")],
+                Some(&fingerprint),
+            )
+            .unwrap();
+        store.set_cached_json("home-mixes", "{}").unwrap();
+
+        store.forget_playlist("a").unwrap();
+
+        let cached = store.cached_library().unwrap();
+        assert_eq!(cached.liked_tracks, vec![track("one")]);
+        assert_eq!(cached.playlists, vec![playlist("b")]);
+        let fingerprint = cached.fingerprint.unwrap();
+        assert_eq!(fingerprint.playlist_total, 1);
+        assert_eq!(fingerprint.playlist_head.len(), 1);
+        assert!(store.cached_json("home-mixes").unwrap().is_some());
     }
 
     #[test]

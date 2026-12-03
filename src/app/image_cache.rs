@@ -17,7 +17,9 @@ use std::{
 const MAX_IMAGES: usize = 128;
 const MAX_DECODED_BYTES: usize = 16 * 1024 * 1024;
 const FAILURE_RETRY_DELAY: Duration = Duration::from_secs(5);
-const IMAGE_WORKERS: usize = 2;
+/// Covers download and decode at once; two left Home, Search and lists queued
+/// behind each other while the network sat mostly idle.
+const IMAGE_WORKERS: usize = 6;
 
 #[derive(Clone)]
 struct DecodedArtwork {

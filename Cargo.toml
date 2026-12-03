@@ -28,11 +28,12 @@ protobuf = "3.7"
 librespot = { version = "0.8.0", default-features = false, features = ["native-tls"] }
 raw-window-handle = "0.6"
 oauth2 = { version = "5.0", default-features = false, features = ["reqwest", "native-tls"] }
-oauth2-reqwest = { package = "reqwest", version = "0.12", default-features = false, features = ["native-tls"] }
+# gzip, brotli and http2 here also reach rspotify, which shares this reqwest.
+oauth2-reqwest = { package = "reqwest", version = "0.12", default-features = false, features = ["native-tls", "gzip", "brotli", "http2"] }
 open = "5.3"
 rspotify = { version = "0.16.0", default-features = false, features = ["client-reqwest", "reqwest-native-tls"] }
 # gpui-kit's HTTP client is built on this reqwest fork; sharing it keeps one build.
-reqwest = { package = "gpui-pre-reqwest", version = "0.12.15", default-features = false, features = ["rustls-tls", "stream"] }
+reqwest = { package = "gpui-pre-reqwest", version = "0.12.15", default-features = false, features = ["rustls-tls", "stream", "gzip", "brotli", "http2"] }
 ringbuf = "0.5"
 rubato = "5"
 rust-embed = { version = "8", features = ["debug-embed"] }

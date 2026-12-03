@@ -49,21 +49,12 @@ fn query(term: &str) -> Value {
 /// Spotify's raw answer to a search.
 pub(crate) async fn raw(session: &Session, term: &str) -> Result<Value> {
     crate::made_for_you::wait_until_ready(session).await?;
-    let token = session
-        .login5()
-        .auth_token()
-        .await
-        .map_err(|_| anyhow!("could not authorize the playback session"))?;
-    let client_token = session
-        .spclient()
-        .client_token()
-        .await
-        .map_err(|_| anyhow!("could not get a client token"))?;
+    let (token, client_token) = crate::made_for_you::private_tokens(session).await?;
     let response = tokio::time::timeout(
         Duration::from_secs(20),
         crate::made_for_you::client()?
             .post(ENDPOINT)
-            .bearer_auth(&token.access_token)
+            .bearer_auth(&token)
             .header("client-token", client_token)
             .header("content-type", "application/json")
             .body(query(term).to_string())

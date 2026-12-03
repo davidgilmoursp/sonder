@@ -1635,6 +1635,12 @@ impl Spotify {
     /// A current Web API access token, for the one private read that carries
     /// it alongside the playback session's own.
     pub async fn access_token(&self) -> Result<String> {
+        // A live token costs nothing, so it must not wait for a pacer slot or
+        // fail because the Web API is cooling down: the private reads that
+        // carry it do not use the Web API's limit.
+        if let Some(token) = self.live_access_token().await {
+            return Ok(token);
+        }
         self.gated(async {
             self.client
                 .token
@@ -1648,7 +1654,24 @@ impl Spotify {
         .await
     }
 
+    /// The access token when it is still good, read without touching the
+    /// network, the pacer or the rate-limit gate.
+    async fn live_access_token(&self) -> Option<String> {
+        self.client
+            .token
+            .lock()
+            .await
+            .ok()?
+            .as_ref()
+            .filter(|token| !token.is_expired())
+            .map(|token| token.access_token.clone())
+    }
+
     async fn refresh_if_needed(&self) -> Result<()> {
+        // Almost every call finds a live token: no need to queue for the lock.
+        if self.live_access_token().await.is_some() {
+            return Ok(());
+        }
         let _refresh_guard = self.refresh_lock.lock().await;
         let previous = self
             .client
