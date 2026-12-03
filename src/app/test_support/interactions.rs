@@ -4153,8 +4153,8 @@ fn spotify_likes_confirm_success_and_bound_pending_work() {
     fixture.update(|_, cx| {
         services::AppServices::library(cx).update(cx, |library, cx| {
             assert!(
-                library.is_spotify_liked(&track(1)),
-                "retain confirmed state while pending"
+                !library.is_spotify_liked(&track(1)),
+                "the heart answers the click at once, before Spotify does"
             );
             library.set_spotify_liked(track(2), false, cx);
             library.revalidate(cx);
@@ -4166,11 +4166,13 @@ fn spotify_likes_confirm_success_and_bound_pending_work() {
             "Sign in again to grant library editing permission"
         )))
         .unwrap();
+    fixture.update(|_, _| {});
     fixture.update(|_, cx| {
         assert!(
             services::AppServices::library(cx)
                 .read(cx)
-                .is_spotify_liked(&track(1))
+                .is_spotify_liked(&track(1)),
+            "a refused change is taken back"
         )
     });
     let workspace = fixture.workspace.clone().unwrap();
@@ -4184,13 +4186,15 @@ fn spotify_likes_confirm_success_and_bound_pending_work() {
                 .is_some()
         )
     });
-    fixture.right_click_track(1);
-    fixture.update(|window, cx| window.click(("track-menu-spotify-like", 1usize), cx));
-    let BackendCommand::SetSpotifyLiked { respond, .. } =
+    // The taken-back like returns to the top of the list, so its row is 0.
+    fixture.right_click_track(0);
+    fixture.update(|window, cx| window.click(("track-menu-spotify-like", 0usize), cx));
+    let BackendCommand::SetSpotifyLiked { liked, respond, .. } =
         fixture.backend.commands.try_recv().unwrap()
     else {
         panic!()
     };
+    assert!(!liked, "the heart was taken back, so this click unlikes");
     respond.send(Ok(())).unwrap();
     fixture.update(|_, _| {});
     fixture.update(|_, cx| {

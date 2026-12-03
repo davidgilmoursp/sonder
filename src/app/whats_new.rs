@@ -42,23 +42,54 @@ const MONTHS: &[Month] = &[
         days: &[
             Day {
                 date: "Dec 3, 2026",
-                releases: &[Release {
-                    version: "0.8.92",
-                    notes: &[
-                        Note(
-                            Better,
-                            "Search now asks Spotify the way its own app does, so results are ranked for you: type la and The Kid LAROI comes first if he is who you play.",
-                        ),
-                        Note(
-                            Better,
-                            "New releases for you loads in two quick requests instead of about twenty, and the artist list is kept for a day.",
-                        ),
-                        Note(
-                            New,
-                            "Double-click the song that is already playing to start it again from the top.",
-                        ),
-                    ],
-                }],
+                releases: &[
+                    Release {
+                        version: "0.8.93",
+                        notes: &[
+                            Note(
+                                Better,
+                                "Search puts the artist, album or song you play most at the top, and answers as you type.",
+                            ),
+                            Note(
+                                Better,
+                                "Artist, album and playlist pages open faster and are kept for a few minutes, so going back is instant.",
+                            ),
+                            Note(
+                                Better,
+                                "Playlists load 50 songs at a time, and liking a song updates the heart straight away.",
+                            ),
+                            Note(
+                                Better,
+                                "Lyrics come from Spotify first, and are kept for a month.",
+                            ),
+                            Note(
+                                Better,
+                                "Reloading your library only fetches what changed, and deleting a playlist keeps the rest of your saved library.",
+                            ),
+                            Note(
+                                Better,
+                                "Requests are compressed and images load in more parallel, so everything arrives sooner.",
+                            ),
+                        ],
+                    },
+                    Release {
+                        version: "0.8.92",
+                        notes: &[
+                            Note(
+                                Better,
+                                "Search now asks Spotify the way its own app does, so results are ranked for you: type la and The Kid LAROI comes first if he is who you play.",
+                            ),
+                            Note(
+                                Better,
+                                "New releases for you loads in two quick requests instead of about twenty, and the artist list is kept for a day.",
+                            ),
+                            Note(
+                                New,
+                                "Double-click the song that is already playing to start it again from the top.",
+                            ),
+                        ],
+                    },
+                ],
             },
             Day {
                 date: "Dec 2, 2026",

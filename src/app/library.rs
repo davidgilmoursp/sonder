@@ -502,26 +502,54 @@ impl Library {
             cx.emit(LibraryNotice(BACKEND_UNAVAILABLE.into()));
             return;
         }
+        // The heart answers the click at once; Spotify's answer only matters
+        // if it says no, and then the change is taken back.
+        self.apply_like(&track, liked);
+        self.refreshed_at = Some(SystemTime::now());
+        cx.emit(LibraryLoaded);
         self.spotify_like_request = Some(cx.spawn(async move |this, cx| {
             let result = reply.await;
             let _ = this.update(cx, |library, cx| {
                 library.spotify_like_request = None;
                 match result {
-                    Ok(Ok(())) => {
-                        let mut tracks = Vec::with_capacity(library.liked_tracks.len() + usize::from(liked));
-                        if liked { tracks.push(track.clone()); }
-                        tracks.extend(library.liked_tracks.iter().filter(|candidate| candidate.provider != track.provider || candidate.source_id != track.source_id).cloned());
-                        library.set_liked_tracks(tracks.into());
-                        library.refreshed_at = Some(SystemTime::now());
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => {
+                        library.apply_like(&track, !liked);
                         cx.emit(LibraryLoaded);
+                        cx.emit(LibraryNotice(
+                            format!("Spotify Liked Songs: {error:#}").into(),
+                        ));
                     }
-                    Ok(Err(error)) => cx.emit(LibraryNotice(format!("Spotify Liked Songs: {error:#}").into())),
-                    Err(_) => cx.emit(LibraryNotice("Spotify library update did not finish. Check your connection and try again.".into())),
+                    Err(_) => {
+                        library.apply_like(&track, !liked);
+                        cx.emit(LibraryLoaded);
+                        cx.emit(LibraryNotice(
+                            "Spotify library update did not finish. Check your connection and try again."
+                                .into(),
+                        ));
+                    }
                 }
                 cx.notify();
             });
         }));
         cx.notify();
+    }
+
+    /// Puts `track` in or out of the liked songs held here, newest first.
+    fn apply_like(&mut self, track: &model::Track, liked: bool) {
+        let mut tracks = Vec::with_capacity(self.liked_tracks.len() + usize::from(liked));
+        if liked {
+            tracks.push(track.clone());
+        }
+        tracks.extend(
+            self.liked_tracks
+                .iter()
+                .filter(|candidate| {
+                    candidate.provider != track.provider || candidate.source_id != track.source_id
+                })
+                .cloned(),
+        );
+        self.set_liked_tracks(tracks.into());
     }
 
     /// A playlist the listener just made goes first in their list, ahead of
