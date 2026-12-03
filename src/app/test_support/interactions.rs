@@ -2753,6 +2753,9 @@ fn double_clicking_the_song_that_is_playing_starts_it_again_from_the_top() {
     fixture.no_commands();
 }
 
+/// Songs per playlist page.
+const PAGE: usize = crate::app::playlist_buffer::PAGE_SIZE;
+
 fn paged_playlist() -> model::Playlist {
     model::Playlist { provider: model::Provider::Spotify, source_id: "large-playlist".into(), name: "A very long playlist name that should stay inside the sidebar without widening the window".into(), owner: "Owner".into(), track_count: 1000, artwork_url: None }
 }
@@ -2777,8 +2780,8 @@ fn playlist_fetches_small_pages_only_near_the_scroll_end_and_preserves_playback_
     respond
         .send(Ok(model::PlaylistTrackPage {
             source_offsets: vec![],
-            tracks: (0..15).map(track).collect(),
-            next_offset: Some(15),
+            tracks: (0..PAGE).map(track).collect(),
+            next_offset: Some(PAGE as u32),
             total: 1000,
         }))
         .unwrap();
@@ -2794,9 +2797,9 @@ fn playlist_fetches_small_pages_only_near_the_scroll_end_and_preserves_playback_
             next_offset,
             ..
         } => {
-            assert_eq!(tracks.len(), 15);
+            assert_eq!(tracks.len(), PAGE);
             assert_eq!(index, 1);
-            assert_eq!(next_offset, Some(15));
+            assert_eq!(next_offset, Some(PAGE as u32));
         }
         _ => panic!("expected paged playback context"),
     }
@@ -2805,7 +2808,7 @@ fn playlist_fetches_small_pages_only_near_the_scroll_end_and_preserves_playback_
         window.dispatch_event(
             gpui_kit::ScrollWheelEvent {
                 position,
-                delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-850.))),
+                delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-(PAGE as f32) * 60.))),
                 modifiers: Default::default(),
                 touch_phase: gpui_kit::TouchPhase::Moved,
             }
@@ -2822,14 +2825,14 @@ fn playlist_fetches_small_pages_only_near_the_scroll_end_and_preserves_playback_
     else {
         panic!("expected next page");
     };
-    assert_eq!(offset, 15);
+    assert_eq!(offset, PAGE as u32);
     fixture.no_commands(); // further frames/scrolls cannot duplicate an in-flight request
     respond
         .send(Ok(model::PlaylistTrackPage {
             source_offsets: vec![],
-            tracks: (15..30).map(track).collect(),
+            tracks: (PAGE..PAGE * 2).map(track).collect(),
             next_offset: None,
-            total: 30,
+            total: PAGE as u32 * 2,
         }))
         .unwrap();
     fixture.update(|_, _| {});
@@ -2854,8 +2857,8 @@ fn playlist_keeps_raw_offsets_for_unavailable_rows_and_retries_visible_pages() {
         .send(Ok(model::PlaylistTrackPage {
             source_offsets: vec![0, 2, 5],
             tracks: (0..3).map(track).collect(),
-            next_offset: Some(15),
-            total: 40,
+            next_offset: Some(PAGE as u32),
+            total: PAGE as u32 + 25,
         }))
         .unwrap();
     fixture.update(|_, _| {});
@@ -2883,13 +2886,16 @@ fn playlist_keeps_raw_offsets_for_unavailable_rows_and_retries_visible_pages() {
     else {
         panic!()
     };
-    assert_eq!((index, next_offset, tracks.len()), (2, Some(15), 3));
+    assert_eq!(
+        (index, next_offset, tracks.len()),
+        (2, Some(PAGE as u32), 3)
+    );
     fixture.update(|window, cx| {
         let position = window.find(("spotify-track", 5usize)).bounds().center();
         window.dispatch_event(
             gpui_kit::ScrollWheelEvent {
                 position,
-                delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-650.))),
+                delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-(PAGE as f32) * 60.))),
                 modifiers: Default::default(),
                 touch_phase: gpui_kit::TouchPhase::Moved,
             }
@@ -2905,7 +2911,7 @@ fn playlist_keeps_raw_offsets_for_unavailable_rows_and_retries_visible_pages() {
     else {
         panic!()
     };
-    assert_eq!(offset, 15);
+    assert_eq!(offset, PAGE as u32);
     respond.send(Err(anyhow::anyhow!("offline"))).unwrap();
     fixture.update(|_, _| {});
     fixture.cx.advance_clock(Duration::from_secs(1));
@@ -2916,7 +2922,7 @@ fn playlist_keeps_raw_offsets_for_unavailable_rows_and_retries_visible_pages() {
     fixture.update(|_, _| {});
     assert!(matches!(
         fixture.backend.commands.try_recv().unwrap(),
-        BackendCommand::LoadPlaylist { offset: 15, .. }
+        BackendCommand::LoadPlaylist { offset, .. } if offset == PAGE as u32
     ));
 }
 
@@ -2943,8 +2949,8 @@ fn playlist_scroll_jumps_directly_to_the_final_viewport_after_debounce() {
     respond
         .send(Ok(model::PlaylistTrackPage {
             source_offsets: vec![],
-            tracks: (0..15).map(track).collect(),
-            next_offset: Some(15),
+            tracks: (0..PAGE).map(track).collect(),
+            next_offset: Some(PAGE as u32),
             total: 100_000,
         }))
         .unwrap();
@@ -2966,7 +2972,9 @@ fn playlist_scroll_jumps_directly_to_the_final_viewport_after_debounce() {
         });
     }
     fixture.update(|_, _| {});
-    fixture.cx.advance_clock(Duration::from_millis(299));
+    fixture
+        .cx
+        .advance_clock(crate::app::catalog::PLAYLIST_SCROLL_SETTLE - Duration::from_millis(1));
     fixture.update(|_, _| {});
     fixture.no_commands();
     fixture.cx.advance_clock(Duration::from_millis(1));
@@ -2977,36 +2985,23 @@ fn playlist_scroll_jumps_directly_to_the_final_viewport_after_debounce() {
     else {
         panic!("visible page request")
     };
-    // The last screenful starts partway up a row from the previous page, so
-    // that page is wanted too. Nothing between the jumps was asked for.
-    assert_eq!(offset, 99_975);
+    // The last screenful sits inside the final page, so one request answers it
+    // and nothing between the jumps was asked for.
+    assert_eq!(offset, 100_000 - PAGE as u32);
     respond
         .send(Ok(model::PlaylistTrackPage {
             source_offsets: vec![],
-            tracks: (99_975..99_990).map(track).collect(),
-            next_offset: Some(99_990),
-            total: 100_000,
-        }))
-        .unwrap();
-    fixture.update(|_, _| {});
-    fixture.cx.advance_clock(Duration::from_millis(300));
-    fixture.update(|_, _| {});
-    let BackendCommand::LoadPlaylist {
-        offset, respond, ..
-    } = fixture.backend.commands.try_recv().unwrap()
-    else {
-        panic!("last page request")
-    };
-    assert_eq!(offset, 99_990);
-    respond
-        .send(Ok(model::PlaylistTrackPage {
-            source_offsets: vec![],
-            tracks: (99_990..100_000).map(track).collect(),
+            tracks: (100_000 - PAGE..100_000).map(track).collect(),
             next_offset: None,
             total: 100_000,
         }))
         .unwrap();
     fixture.update(|_, _| {});
+    fixture
+        .cx
+        .advance_clock(crate::app::catalog::PLAYLIST_SCROLL_SETTLE);
+    fixture.update(|_, _| {});
+    fixture.no_commands();
     fixture.update(|window, cx| window.double_click(("spotify-track", 99_999usize), cx));
     let BackendCommand::PlayPlaylistContext {
         tracks,
@@ -3017,7 +3012,7 @@ fn playlist_scroll_jumps_directly_to_the_final_viewport_after_debounce() {
     else {
         panic!()
     };
-    assert_eq!((tracks.len(), index, next_offset), (10, 9, None));
+    assert_eq!((tracks.len(), index, next_offset), (PAGE, PAGE - 1, None));
     fixture.no_commands();
 }
 

@@ -188,7 +188,7 @@ impl SearchPage {
 // One inactive page per kind, plus the visible page. Metadata only; artwork
 // stays in the shared bounded image cache. Large pages are deliberately not
 // retained, and stale metadata follows the existing catalog freshness policy.
-const PLAYLIST_SCROLL_SETTLE: Duration = Duration::from_millis(300);
+pub(super) const PLAYLIST_SCROLL_SETTLE: Duration = Duration::from_millis(40);
 
 const RETAINED_PAGE_TRACK_LIMIT: usize = 1_024;
 

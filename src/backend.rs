@@ -2796,13 +2796,13 @@ impl Worker {
         };
         let spotify = self.spotify.clone();
         let session = self.playback_session();
-        let source_id = playlist.source_id.clone();
+        let playlist = playlist.clone();
         let offset = *offset;
         self.playlist_prefetch = Some(tokio::spawn(async move {
             run_with_timeout(
                 CATALOG_TIMEOUT_SECONDS,
                 "Spotify playlist playback page",
-                playlist_page(&spotify, session, &source_id, offset),
+                playlist_page(&spotify, session, &playlist, offset),
             )
             .await
         }));
@@ -3640,7 +3640,7 @@ impl CatalogFetches {
             &mut self.playlist,
             respond,
             "Spotify playlist request",
-            async move { playlist_page(&spotify, session, &playlist.source_id, offset).await },
+            async move { playlist_page(&spotify, session, &playlist, offset).await },
         );
     }
 
@@ -3885,13 +3885,30 @@ impl CatalogFetches {
 async fn playlist_page(
     spotify: &Spotify,
     session: Option<librespot::core::session::Session>,
-    source_id: &str,
+    playlist: &Playlist,
     offset: u32,
 ) -> Result<crate::model::PlaylistTrackPage> {
+    let source_id = playlist.source_id.as_str();
+    // Spotify's own playlists (Discover Weekly, mixes, radio) are refused to
+    // apps like this one by the Web API, so asking it first only costs a
+    // round trip that fails. The session lists their songs directly.
+    if let Some(session) = &session
+        && (is_spotify_curated(playlist) || web_api_refused(source_id))
+    {
+        match crate::made_for_you::session_playlist_page(session, spotify, source_id, offset).await
+        {
+            Ok(page) if !page.tracks.is_empty() => return Ok(page),
+            Ok(_) => {}
+            Err(error) => log::info!("playlist: the session read failed: {error:#}"),
+        }
+    }
     let error = match spotify.playlist_tracks_page(source_id, offset).await {
         Ok(page) => return Ok(page),
         Err(error) => error,
     };
+    if is_refusal(&error) {
+        note_web_api_refused(source_id);
+    }
     let Some(session) = session else {
         return Err(error);
     };
@@ -3903,6 +3920,40 @@ async fn playlist_page(
             Err(error)
         }
     }
+}
+
+/// Playlists Spotify makes itself carry its name as the owner, and the
+/// algorithmic ones share an id prefix.
+fn is_spotify_curated(playlist: &Playlist) -> bool {
+    playlist.owner.as_ref() == "Spotify" || playlist.source_id.starts_with("37i9dQZ")
+}
+
+/// Playlists the Web API has already refused this run, so their later pages
+/// go straight to the session.
+fn refused_playlists() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+    static REFUSED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::OnceLock::new();
+    REFUSED.get_or_init(Default::default)
+}
+
+fn web_api_refused(source_id: &str) -> bool {
+    refused_playlists()
+        .lock()
+        .unwrap_or_else(|lock| lock.into_inner())
+        .contains(source_id)
+}
+
+fn note_web_api_refused(source_id: &str) {
+    refused_playlists()
+        .lock()
+        .unwrap_or_else(|lock| lock.into_inner())
+        .insert(source_id.to_owned());
+}
+
+/// A 403 or 404, not a rate limit or a dropped connection.
+fn is_refusal(error: &anyhow::Error) -> bool {
+    let text = format!("{error:#}");
+    text.contains("403") || text.contains("404") || text.to_lowercase().contains("forbidden")
 }
 
 /// The live Spotify playback session and the tasks that keep it alive.

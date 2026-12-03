@@ -36,6 +36,9 @@ const TOKEN_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const LOGGED_OUT_CREDENTIAL: &str = "cadence-logged-out";
 /// Spotify's page-size ceiling, used for the head probes.
 pub(crate) const HEAD_PAGE_SIZE: u32 = 50;
+/// Songs asked for in one playlist request: the most Spotify allows, so a
+/// playlist fills its screen in one request. The page buffer holds the same.
+pub(crate) const PLAYLIST_PAGE_LIMIT: u32 = 50;
 /// How many single-track lookups overlap: enough to fit a 30-track radio
 /// seed inside its timeout, small enough not to burst the rate limit.
 const RESOLVE_CONCURRENCY: usize = 4;
@@ -1340,7 +1343,13 @@ impl Spotify {
         self.gated(async {
             let page = self
                 .client
-                .playlist_items_manual(playlist_id, None, None, Some(15), Some(offset))
+                .playlist_items_manual(
+                    playlist_id,
+                    None,
+                    None,
+                    Some(PLAYLIST_PAGE_LIMIT),
+                    Some(offset),
+                )
                 .await
                 .map_err(playlist_request_error)?;
             let next_offset = page
@@ -1374,11 +1383,10 @@ impl Spotify {
         .await
     }
 
-    /// `ranked` is the artist's popular tracks as the playback session read
-    /// them, in Spotify's order; without it the Web API and then a search are
-    /// the fallbacks, and neither matches what Spotify's apps show.
-    /// `ranked` is the popular songs when the playback session already
-    /// supplied them in Spotify's own order.
+    /// `ranked` is the artist's popular songs when the playback session
+    /// already supplied them in Spotify's own order; without it the Web API
+    /// and then a search are the fallbacks, and neither matches what
+    /// Spotify's apps show.
     pub async fn artist(
         &self,
         source_id: &str,

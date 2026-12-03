@@ -3,8 +3,8 @@ use super::model;
 use std::collections::{BTreeMap, VecDeque};
 use std::ops::Range;
 
-pub(super) const PAGE_SIZE: usize = 15;
-const MAX_PAGES: usize = 8;
+pub(super) const PAGE_SIZE: usize = crate::spotify::PLAYLIST_PAGE_LIMIT as usize;
+const MAX_PAGES: usize = 12;
 
 struct Page {
     tracks: Vec<model::Track>,
@@ -171,15 +171,15 @@ mod tests {
     use crate::app::test_support::track;
 
     #[test]
-    fn huge_logical_playlists_keep_only_eight_recent_metadata_pages() {
+    fn huge_logical_playlists_keep_only_the_recent_metadata_pages() {
         let mut buffer = PlaylistBuffer::new(100_000);
-        for offset in (0..600).step_by(PAGE_SIZE) {
+        for offset in (0..PAGE_SIZE * (MAX_PAGES + 8)).step_by(PAGE_SIZE) {
             buffer.insert(
                 offset as u32,
                 model::PlaylistTrackPage {
                     source_offsets: vec![],
-                    tracks: (offset..offset + 15).map(track).collect(),
-                    next_offset: Some(offset as u32 + 15),
+                    tracks: (offset..offset + PAGE_SIZE).map(track).collect(),
+                    next_offset: Some((offset + PAGE_SIZE) as u32),
                     total: 100_000,
                 },
             );
@@ -187,7 +187,7 @@ mod tests {
         assert_eq!(buffer.len(), 100_000);
         assert_eq!(buffer.tracks().count(), MAX_PAGES * PAGE_SIZE);
         assert!(buffer.get(0).is_none());
-        assert_eq!(buffer.missing_offset(99_991..100_000), Some(99_990));
+        assert_eq!(buffer.missing_offset(99_991..100_000), Some(99_950));
     }
 
     #[test]

@@ -10,7 +10,7 @@
 
 use std::{
     collections::HashSet,
-    sync::OnceLock,
+    sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -444,16 +444,23 @@ pub(crate) async fn session_playlist_page(
         metadata::{Metadata as _, Playlist as SessionPlaylist},
     };
 
-    let uri = SpotifyUri::from_uri(&format!("spotify:playlist:{source_id}"))
-        .context("invalid playlist id")?;
-    let list = SessionPlaylist::get(session, &uri)
-        .await
-        .map_err(|error| anyhow!("the playback session could not read this playlist: {error}"))?;
-    let uris: Vec<String> = list
-        .tracks()
-        .filter_map(|uri| uri.to_uri().ok())
-        .filter(|uri| uri.starts_with("spotify:track:"))
-        .collect();
+    let uris = match cached_playlist_uris(source_id) {
+        Some(uris) => uris,
+        None => {
+            let uri = SpotifyUri::from_uri(&format!("spotify:playlist:{source_id}"))
+                .context("invalid playlist id")?;
+            let list = SessionPlaylist::get(session, &uri).await.map_err(|error| {
+                anyhow!("the playback session could not read this playlist: {error}")
+            })?;
+            let uris: Arc<[String]> = list
+                .tracks()
+                .filter_map(|uri| uri.to_uri().ok())
+                .filter(|uri| uri.starts_with("spotify:track:"))
+                .collect();
+            remember_playlist_uris(source_id, &uris);
+            uris
+        }
+    };
     let total = u32::try_from(uris.len()).unwrap_or(u32::MAX);
     let start = (offset as usize).min(uris.len());
     let end = (start + SESSION_PAGE).min(uris.len());
@@ -486,6 +493,38 @@ pub(crate) async fn session_playlist_page(
         next_offset: (end < uris.len()).then(|| u32::try_from(end).unwrap_or(u32::MAX)),
         total,
     })
+}
+
+/// The song list of a playlist read lately, so scrolling through it asks the
+/// session for each screenful of details but not for the whole list again.
+type PlaylistUris = std::sync::Mutex<Vec<(String, Instant, Arc<[String]>)>>;
+
+fn playlist_uri_cache() -> &'static PlaylistUris {
+    static CACHE: OnceLock<PlaylistUris> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+const PLAYLIST_URIS_KEPT: usize = 6;
+const PLAYLIST_URIS_FRESH: Duration = Duration::from_secs(120);
+
+fn cached_playlist_uris(source_id: &str) -> Option<Arc<[String]>> {
+    playlist_uri_cache()
+        .lock()
+        .unwrap_or_else(|lock| lock.into_inner())
+        .iter()
+        .find(|(id, at, _)| id == source_id && at.elapsed() < PLAYLIST_URIS_FRESH)
+        .map(|(_, _, uris)| uris.clone())
+}
+
+fn remember_playlist_uris(source_id: &str, uris: &Arc<[String]>) {
+    let mut cache = playlist_uri_cache()
+        .lock()
+        .unwrap_or_else(|lock| lock.into_inner());
+    cache.retain(|(id, ..)| id != source_id);
+    cache.push((source_id.to_owned(), Instant::now(), uris.clone()));
+    if cache.len() > PLAYLIST_URIS_KEPT {
+        cache.remove(0);
+    }
 }
 
 /// One metadata request over the playback session for every entity in `uris`
