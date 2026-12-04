@@ -6338,12 +6338,83 @@ fn an_artist_shows_its_monthly_listeners_under_the_name_once_spotify_says() {
     assert!(placeholder.width > px(0.), "a placeholder holds the line");
     listeners
         .expect("the listener count is asked for")
-        .send(Ok(Some(8_123_456)))
+        .send(Ok(model::ArtistOverview {
+            monthly_listeners: Some(8_123_456),
+            plays: Arc::new([("track-0".to_owned(), 4_120_850_491)].into()),
+        }))
         .unwrap();
     fixture.update(|_, _| {});
     fixture.update(|window, _| {
         assert!(window.find("artist-listeners").bounds().size.width > px(0.));
         assert_eq!(window.find("artist-moving-name").bounds(), before);
+        assert!(
+            window.find(("track-plays", 0usize)).bounds().size.width > px(0.),
+            "the popular song's plays stand where the album would"
+        );
+    });
+    crate::backend::KEEP_LISTENER_REQUESTS.with(|keep| keep.set(false));
+}
+
+#[test]
+fn an_albums_songs_show_their_plays_where_the_album_would_be() {
+    crate::backend::KEEP_LISTENER_REQUESTS.with(|keep| keep.set(true));
+    let mut fixture = Fixture::new(false);
+    let workspace = fixture.workspace.clone().unwrap();
+    fixture.update(|_, cx| {
+        workspace.upgrade().unwrap().update(cx, |workspace, cx| {
+            workspace.open_album(
+                model::AlbumRef {
+                    name: "a".into(),
+                    source_id: Some("a".into()),
+                    ..Default::default()
+                },
+                Route::LikedSongs,
+                cx,
+            );
+        })
+    });
+    let mut plays = None;
+    let mut album = None;
+    while let Ok(command) = fixture.backend.commands.try_recv() {
+        match command {
+            BackendCommand::LoadAlbumPlays { source_id, respond } => {
+                assert_eq!(source_id, "a");
+                plays = Some(respond);
+            }
+            BackendCommand::LoadAlbum { respond, .. } => album = Some(respond),
+            _ => {}
+        }
+    }
+    album
+        .expect("the album is asked for")
+        .send(Ok((
+            model::Album {
+                provider: model::Provider::Spotify,
+                source_id: "a".into(),
+                spotify_uri: None,
+                name: "a".into(),
+                artists: vec![],
+                release_date: None,
+                artwork_url: None,
+                track_count: Some(2),
+            },
+            (0..2).map(track).collect(),
+        )))
+        .unwrap();
+    fixture.update(|_, _| {});
+    fixture.update(|window, _| {
+        assert!(
+            window.find(("track-plays", 1usize)).bounds().size.width > px(0.),
+            "the column is there before the counts arrive"
+        );
+    });
+    plays
+        .expect("the plays are asked for")
+        .send(Ok(Arc::new([("track-1".to_owned(), 308_965_758)].into())))
+        .unwrap();
+    fixture.update(|_, _| {});
+    fixture.update(|window, _| {
+        assert!(window.find(("track-plays", 1usize)).bounds().size.height > px(0.));
     });
     crate::backend::KEEP_LISTENER_REQUESTS.with(|keep| keep.set(false));
 }

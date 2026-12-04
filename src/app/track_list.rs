@@ -27,6 +27,9 @@ pub(super) struct TrackList {
     /// turns on stripes for their own lists.
     plain_rows: bool,
     hide_header: bool,
+    /// Where the album column would be, plays are counted instead.
+    plays_column: bool,
+    plays: model::TrackPlays,
     playlist_context: Option<(model::Playlist, Option<u32>)>,
     scroll: gpui_kit::UniformListScrollHandle,
     hover: components::HoverHighlight,
@@ -61,6 +64,8 @@ impl TrackList {
             queue_mode: false,
             plain_rows: false,
             hide_header: false,
+            plays_column: false,
+            plays: Arc::default(),
             playlist_context: None,
             scroll: gpui_kit::UniformListScrollHandle::new(),
             hover: components::HoverHighlight::default(),
@@ -90,6 +95,22 @@ impl TrackList {
     pub(super) fn without_stripes(mut self) -> Self {
         self.plain_rows = true;
         self
+    }
+
+    /// For lists whose songs are already known by album or artist, such as an
+    /// album's own songs or an artist's popular ones: the album column counts
+    /// plays instead.
+    pub(super) fn with_plays_column(mut self) -> Self {
+        self.plays_column = true;
+        self
+    }
+
+    /// The plays to show, by song id; empty until Spotify has said.
+    pub(super) fn set_plays(&mut self, plays: model::TrackPlays, cx: &mut Context<Self>) {
+        if !Arc::ptr_eq(&self.plays, &plays) {
+            self.plays = plays;
+            cx.notify();
+        }
     }
 
     pub(super) fn without_header(mut self) -> Self {
@@ -189,10 +210,12 @@ impl TrackList {
         if self.hide_header {
             return div().into_any_element();
         }
-        track_row::track_list_header(palette, self.is_compact(window)).into_any_element()
+        track_row::track_list_header(palette, self.is_compact(window), self.plays_column)
+            .into_any_element()
     }
 
     pub(super) fn clear(&mut self, cx: &mut Context<Self>) {
+        self.plays = Arc::default();
         self.playlist_tracks = None;
         self.tracks = Arc::default();
         self.placeholder_rows = 0;
@@ -299,6 +322,7 @@ impl TrackList {
             )
         });
         let like_track = track.clone();
+        let plays_key = track.source_id.clone();
         let striped = !self.queue_mode && index % 2 == 1 && {
             let preferences = services::AppServices::preferences(cx);
             preferences.striped_rows && (!self.plain_rows || preferences.striped_lists)
@@ -321,6 +345,10 @@ impl TrackList {
             })
             .dense(self.inline_rows)
             .hide_artwork(self.current_album_id.is_some())
+            .plays(
+                self.plays_column
+                    .then(|| self.plays.get(&plays_key).copied()),
+            )
             .when(can_navigate, |row| {
                 let source_id = source_id.clone();
                 row.navigation(cx.listener(

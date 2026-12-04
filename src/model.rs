@@ -397,3 +397,14 @@ impl Repeat {
         }
     }
 }
+
+/// Play counts by song id.
+pub type TrackPlays = std::sync::Arc<std::collections::HashMap<String, u64>>;
+
+/// What an artist's page shows beyond the Web API: monthly listeners, and the
+/// plays of the popular songs.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ArtistOverview {
+    pub monthly_listeners: Option<u64>,
+    pub plays: TrackPlays,
+}

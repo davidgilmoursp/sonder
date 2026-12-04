@@ -436,7 +436,12 @@ pub enum BackendCommand {
     /// How many people listened to the artist this month, when Spotify says.
     LoadArtistListeners {
         source_id: String,
-        respond: Reply<Option<u64>>,
+        respond: Reply<crate::model::ArtistOverview>,
+    },
+    /// The plays of every song on an album, when Spotify says.
+    LoadAlbumPlays {
+        source_id: String,
+        respond: Reply<crate::model::TrackPlays>,
     },
     LoadArtist {
         source_id: String,
@@ -956,8 +961,10 @@ fn send_command(
     // Most page tests are about what a page asks for itself; the extra
     // listener-count request is kept out of their way unless a test opts in.
     #[cfg(test)]
-    if matches!(&command, BackendCommand::LoadArtistListeners { .. })
-        && !KEEP_LISTENER_REQUESTS.with(std::cell::Cell::get)
+    if matches!(
+        &command,
+        BackendCommand::LoadArtistListeners { .. } | BackendCommand::LoadAlbumPlays { .. }
+    ) && !KEEP_LISTENER_REQUESTS.with(std::cell::Cell::get)
     {
         return true;
     }
@@ -1560,6 +1567,11 @@ impl Worker {
             BackendCommand::LoadArtistListeners { source_id, respond } => {
                 let session = self.playback_session();
                 self.catalog.artist_listeners(session, source_id, respond);
+                Ok(())
+            }
+            BackendCommand::LoadAlbumPlays { source_id, respond } => {
+                let session = self.playback_session();
+                self.catalog.album_plays(session, source_id, respond);
                 Ok(())
             }
             BackendCommand::LoadArtist { source_id, respond } => {
@@ -3351,6 +3363,7 @@ struct CatalogFetches {
     playlist: Option<tokio::task::JoinHandle<()>>,
     artist: Option<tokio::task::JoinHandle<()>>,
     artist_listeners: Option<tokio::task::JoinHandle<()>>,
+    album_plays: Option<tokio::task::JoinHandle<()>>,
     artist_albums: Option<tokio::task::JoinHandle<()>>,
     album: Option<tokio::task::JoinHandle<()>>,
     /// Seeded by the first full reload; lets later reloads answer Unchanged
@@ -3763,7 +3776,7 @@ impl CatalogFetches {
         &mut self,
         session: Option<librespot::core::session::Session>,
         source_id: String,
-        respond: Reply<Option<u64>>,
+        respond: Reply<crate::model::ArtistOverview>,
     ) {
         Self::start(
             &mut self.artist_listeners,
@@ -3771,7 +3784,24 @@ impl CatalogFetches {
             "artist listeners request",
             async move {
                 let session = session.ok_or(crate::made_for_you::PlaybackNotConnected)?;
-                crate::artist_listeners::monthly_listeners(&session, &source_id).await
+                crate::artist_listeners::overview(&session, &source_id).await
+            },
+        );
+    }
+
+    fn album_plays(
+        &mut self,
+        session: Option<librespot::core::session::Session>,
+        source_id: String,
+        respond: Reply<crate::model::TrackPlays>,
+    ) {
+        Self::start(
+            &mut self.album_plays,
+            respond,
+            "album plays request",
+            async move {
+                let session = session.ok_or(crate::made_for_you::PlaybackNotConnected)?;
+                crate::artist_listeners::album_plays(&session, &source_id).await
             },
         );
     }
@@ -3879,6 +3909,7 @@ impl CatalogFetches {
         abort_task(&mut self.playlist);
         abort_task(&mut self.artist);
         abort_task(&mut self.artist_listeners);
+        abort_task(&mut self.album_plays);
         abort_task(&mut self.artist_albums);
         abort_task(&mut self.album);
         // The next account's library must not compare equal to this one's.

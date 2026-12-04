@@ -725,7 +725,7 @@ fn backdrop_fade() -> &'static BackdropFade {
 
 impl ArtistPage {
     pub(super) fn new(backend: BackendHandle, cx: &mut Context<Self>) -> Self {
-        let track_list = cx.new(|cx| TrackList::new(cx).with_inline_rows());
+        let track_list = cx.new(|cx| TrackList::new(cx).with_inline_rows().with_plays_column());
         let header_motion = cx.new(|cx| artist_header::ArtistHeader::new(cx));
         let content_state = gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, px(256.));
         content_state.set_scroll_handler({
@@ -811,7 +811,11 @@ impl ArtistPage {
                     cx.notify();
                 });
                 match result {
-                    Ok(listeners) => page.set_monthly_listeners(listeners, cx),
+                    Ok(overview) => {
+                        page.track_list
+                            .update(cx, |list, cx| list.set_plays(overview.plays, cx));
+                        page.set_monthly_listeners(overview.monthly_listeners, cx);
+                    }
                     Err(error) => log::debug!("artist: no monthly listeners: {error}"),
                 }
             });
@@ -1434,6 +1438,8 @@ pub(super) struct AlbumPage {
     error: Option<SharedString>,
     loaded_at: Option<SystemTime>,
     request: Option<gpui_kit::Task<()>>,
+    /// Asked for beside the songs, and left out when Spotify does not say.
+    plays_request: Option<gpui_kit::Task<()>>,
     player: Entity<player::Player>,
     image_cache: Entity<image_cache::BoundedImageCache>,
     track_list: Entity<TrackList>,
@@ -1451,7 +1457,7 @@ impl EventEmitter<PageEvent> for AlbumPage {}
 
 impl AlbumPage {
     pub(super) fn new(backend: BackendHandle, cx: &mut Context<Self>) -> Self {
-        let track_list = cx.new(TrackList::new);
+        let track_list = cx.new(|cx| TrackList::new(cx).with_plays_column());
         Self {
             previous: None,
             backend,
@@ -1462,6 +1468,7 @@ impl AlbumPage {
             error: None,
             loaded_at: None,
             request: None,
+            plays_request: None,
             player: services::AppServices::player(cx),
             image_cache: services::AppServices::image_cache(cx),
             more: MoreMenu::default(),
@@ -1629,9 +1636,10 @@ impl AlbumPage {
                         self.tracks.clone(),
                         cx,
                     );
-                    list.set_current_album_id(Some(source_id), cx);
+                    list.set_current_album_id(Some(source_id.clone()), cx);
                 });
                 self.rows.restore(saved.scroll);
+                self.load_plays(source_id.clone(), cx);
                 cx.notify();
                 return true;
             }
@@ -1654,6 +1662,7 @@ impl AlbumPage {
             self.loaded = false;
         }
         if should_refresh {
+            self.load_plays(source_id.clone(), cx);
             let reply = request(&self.backend, |respond| BackendCommand::LoadAlbum {
                 source_id,
                 respond,
@@ -1687,8 +1696,29 @@ impl AlbumPage {
         !same_album
     }
 
+    /// Asks for the plays of the album's songs; a failure leaves them out.
+    fn load_plays(&mut self, source_id: String, cx: &mut Context<Self>) {
+        let reply = request(&self.backend, |respond| BackendCommand::LoadAlbumPlays {
+            source_id,
+            respond,
+        });
+        self.plays_request = Some(cx.spawn(async move |this, cx| {
+            let result = reply.await;
+            let _ = this.update(cx, |page, cx| {
+                page.plays_request = None;
+                match result {
+                    Ok(plays) => page
+                        .track_list
+                        .update(cx, |list, cx| list.set_plays(plays, cx)),
+                    Err(error) => log::debug!("album: no plays: {error}"),
+                }
+            });
+        }));
+    }
+
     pub(super) fn clear(&mut self, cx: &mut Context<Self>) {
         self.previous = None;
+        self.plays_request = None;
         self.end_review();
         self.track_list.update(cx, |list, cx| list.clear(cx));
         self.request = None;

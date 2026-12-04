@@ -18,7 +18,13 @@ const ACTIONS_MENU_WINDOW_MARGIN: Rems = Rems(0.5);
 
 /// The column header for a track list. Lives beside `TrackRow` so the fixed
 /// columns cannot drift out of step with the rows they label.
-pub(super) fn track_list_header(palette: CadencePalette, compact: bool) -> impl IntoElement {
+/// With `plays`, the column where the album goes counts plays instead, and
+/// needs no title.
+pub(super) fn track_list_header(
+    palette: CadencePalette,
+    compact: bool,
+    plays: bool,
+) -> impl IntoElement {
     div()
         .id("track-list-header")
         .test_support()
@@ -39,7 +45,12 @@ pub(super) fn track_list_header(palette: CadencePalette, compact: bool) -> impl 
         )
         .child(div().flex_1().min_w_0().pr(COLUMN_GUTTER).child("Title"))
         .when(!compact, |header| {
-            header.child(div().flex_1().min_w_0().child("Album"))
+            header.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(if plays { "" } else { "Album" }),
+            )
         })
         .child(div().w(LIKE_COLUMN_WIDTH).flex_none())
         .child(
@@ -222,6 +233,9 @@ pub(super) struct TrackRow {
     compact: bool,
     dense: bool,
     hide_artwork: bool,
+    /// The plays shown where the album would be: `Some` turns the column on,
+    /// and holds nothing until Spotify has said.
+    plays: Option<Option<u64>>,
     current: bool,
     playing: bool,
     on_toggle_playback: Option<RowCallback>,
@@ -257,6 +271,7 @@ impl TrackRow {
             compact: false,
             dense: false,
             hide_artwork: false,
+            plays: None,
             current: false,
             playing: false,
             on_toggle_playback: None,
@@ -285,6 +300,11 @@ impl TrackRow {
 
     pub(super) fn compact(mut self, compact: bool) -> Self {
         self.compact = compact;
+        self
+    }
+
+    pub(super) fn plays(mut self, plays: Option<Option<u64>>) -> Self {
+        self.plays = plays;
         self
     }
 
@@ -489,7 +509,15 @@ impl RenderOnce for TrackRow {
             .album_ref
             .as_ref()
             .filter(|album| album.source_id.is_some());
-        let album_label = if self.compact {
+        let album_label = if let Some(plays) = self.plays {
+            ellipsized_line()
+                .id(("track-plays", index))
+                .test_support()
+                .text_size(tokens::BODY_TEXT)
+                .text_color(rgb(palette.text_muted))
+                .children(plays.map(profile::thousands))
+                .into_any_element()
+        } else if self.compact {
             album_text
         } else if album.is_some() {
             self.navigation_link(

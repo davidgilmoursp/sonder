@@ -1,11 +1,15 @@
-//! An artist's monthly listeners, which Spotify shows under the name on its
-//! own artist pages but does not give the Web API. They come from the same
-//! private Pathfinder service as Made for you (`queryArtistOverview`),
-//! through the playback session, so they are only there while playback is
-//! connected; the artist page simply leaves the line out otherwise.
+//! What Spotify shows on its own artist and album pages but does not give the
+//! Web API: an artist's monthly listeners and every song's play count. Both
+//! come from the same private Pathfinder service as Made for you, through the
+//! playback session, so they are only there while playback is connected; the
+//! pages simply leave them out otherwise.
+//!
+//! One `queryArtistOverview` request answers the listeners and the plays of
+//! the popular songs together, and one `getAlbum` request the plays of a whole
+//! album, as they do for Spotify's own pages.
 use std::{
     collections::HashMap,
-    sync::{Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -13,40 +17,39 @@ use anyhow::{Result, anyhow};
 use librespot::core::session::Session;
 use serde_json::{Value, json};
 
+use crate::model::{ArtistOverview, TrackPlays};
+
 const ENDPOINT: &str = "https://api-partner.spotify.com/pathfinder/v2/query";
 const OVERVIEW_HASH: &str = "4bc52527bb77a5f8bbb9afe491e9aa725698d29ab73bff58d49169ee29800167";
+const ALBUM_HASH: &str = "469874edcad37b7a379d4f22f0083a49ea3d6ae097916120d9bbe3e36ca79e9d";
+/// Songs asked for in one album read; longer albums show plays for these.
+const ALBUM_SONGS: u32 = 300;
 /// Listener counts move slowly; an hour is plenty.
 const KEEP: Duration = Duration::from_secs(60 * 60);
 /// Artists kept, so a long session cannot grow this without end.
 const KEPT_ARTISTS: usize = 64;
 
-type Remembered = HashMap<String, (Instant, Option<u64>)>;
+type Remembered = HashMap<String, (Instant, ArtistOverview)>;
+type RememberedAlbums = HashMap<String, (Instant, TrackPlays)>;
 
 fn remembered() -> &'static Mutex<Remembered> {
     static REMEMBERED: OnceLock<Mutex<Remembered>> = OnceLock::new();
     REMEMBERED.get_or_init(Mutex::default)
 }
 
-/// The artist's monthly listeners, or `None` when Spotify does not say.
-pub(crate) async fn monthly_listeners(session: &Session, source_id: &str) -> Result<Option<u64>> {
-    if let Some((at, count)) = remembered()
-        .lock()
-        .unwrap_or_else(|lock| lock.into_inner())
-        .get(source_id)
-        && at.elapsed() < KEEP
-    {
-        return Ok(*count);
-    }
+fn remembered_albums() -> &'static Mutex<RememberedAlbums> {
+    static REMEMBERED: OnceLock<Mutex<RememberedAlbums>> = OnceLock::new();
+    REMEMBERED.get_or_init(Mutex::default)
+}
+
+/// One persisted query through the session, as the answer's JSON.
+async fn query(session: &Session, name: &str, hash: &str, variables: Value) -> Result<Value> {
     crate::made_for_you::wait_until_ready(session).await?;
     let (token, client_token) = crate::made_for_you::private_tokens(session).await?;
     let query = json!({
-        "operationName": "queryArtistOverview",
-        "variables": {
-            "uri": format!("spotify:artist:{source_id}"),
-            "locale": "",
-            "includePrerelease": true
-        },
-        "extensions": {"persistedQuery": {"version": 1, "sha256Hash": OVERVIEW_HASH}}
+        "operationName": name,
+        "variables": variables,
+        "extensions": {"persistedQuery": {"version": 1, "sha256Hash": hash}}
     });
     let response = crate::made_for_you::client()?
         .post(ENDPOINT)
@@ -56,25 +59,106 @@ pub(crate) async fn monthly_listeners(session: &Session, source_id: &str) -> Res
         .body(query.to_string())
         .send()
         .await
-        .map_err(|error| anyhow!("artist overview request failed: {}", error.without_url()))?;
+        .map_err(|error| anyhow!("{name} request failed: {}", error.without_url()))?;
     let status = response.status();
     if !status.is_success() {
-        return Err(anyhow!("artist overview answered {status}"));
+        return Err(anyhow!("{name} answered {status}"));
     }
-    let body: Value = serde_json::from_slice(
+    serde_json::from_slice(
         &response
             .bytes()
             .await
-            .map_err(|error| anyhow!("artist overview was cut short: {}", error.without_url()))?,
+            .map_err(|error| anyhow!("{name} was cut short: {}", error.without_url()))?,
     )
-    .map_err(|_| anyhow!("artist overview was not JSON"))?;
-    let count = listeners_in(&body);
+    .map_err(|_| anyhow!("{name} was not JSON"))
+}
+
+/// The artist's monthly listeners and the plays of their popular songs; each
+/// is left out when Spotify does not say.
+pub(crate) async fn overview(session: &Session, source_id: &str) -> Result<ArtistOverview> {
+    if let Some((at, count)) = remembered()
+        .lock()
+        .unwrap_or_else(|lock| lock.into_inner())
+        .get(source_id)
+        && at.elapsed() < KEEP
+    {
+        return Ok(count.clone());
+    }
+    let body = query(
+        session,
+        "queryArtistOverview",
+        OVERVIEW_HASH,
+        json!({
+            "uri": format!("spotify:artist:{source_id}"),
+            "locale": "",
+            "includePrerelease": true
+        }),
+    )
+    .await?;
+    let found = ArtistOverview {
+        monthly_listeners: listeners_in(&body),
+        plays: plays_in(&body, "/data/artistUnion/discography/topTracks/items"),
+    };
     let mut kept = remembered().lock().unwrap_or_else(|lock| lock.into_inner());
     if kept.len() >= KEPT_ARTISTS {
         kept.clear();
     }
-    kept.insert(source_id.to_owned(), (Instant::now(), count));
-    Ok(count)
+    kept.insert(source_id.to_owned(), (Instant::now(), found.clone()));
+    Ok(found)
+}
+
+/// The plays of every song of an album, by song id.
+pub(crate) async fn album_plays(session: &Session, source_id: &str) -> Result<TrackPlays> {
+    if let Some((at, plays)) = remembered_albums()
+        .lock()
+        .unwrap_or_else(|lock| lock.into_inner())
+        .get(source_id)
+        && at.elapsed() < KEEP
+    {
+        return Ok(plays.clone());
+    }
+    let body = query(
+        session,
+        "getAlbum",
+        ALBUM_HASH,
+        json!({
+            "uri": format!("spotify:album:{source_id}"),
+            "locale": "",
+            "offset": 0,
+            "limit": ALBUM_SONGS
+        }),
+    )
+    .await?;
+    let plays = plays_in(&body, "/data/albumUnion/tracks/items");
+    let mut kept = remembered_albums()
+        .lock()
+        .unwrap_or_else(|lock| lock.into_inner());
+    if kept.len() >= KEPT_ARTISTS {
+        kept.clear();
+    }
+    kept.insert(source_id.to_owned(), (Instant::now(), plays.clone()));
+    Ok(plays)
+}
+
+/// Play counts under `items`, whose entries each hold a `track` with a `uri`
+/// and a `playcount` (a number, or a string of digits).
+fn plays_in(body: &Value, items: &str) -> TrackPlays {
+    let found = body
+        .pointer(items)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            let track = item.get("track")?;
+            let id = track.get("uri")?.as_str()?.strip_prefix("spotify:track:")?;
+            let plays = match track.get("playcount")? {
+                Value::String(text) => text.parse().ok()?,
+                other => other.as_u64()?,
+            };
+            Some((id.to_owned(), plays))
+        })
+        .collect();
+    Arc::new(found)
 }
 
 /// The count in an overview answer: a number, or a string of digits.
@@ -88,6 +172,42 @@ fn listeners_in(body: &Value) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "needs a signed-in Sonder on this machine and the network"]
+    fn probe_overview() {
+        let id = std::env::var("SONDER_PROBE_ARTIST")
+            .unwrap_or_else(|_| "4gzpq5DPGxSnKTe4SA8HAU".into());
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let playback = crate::playback::BuiltIn::reconnect().await.unwrap();
+            let session = playback.session_for_probe();
+            crate::made_for_you::wait_until_ready(session).await.unwrap();
+            let (token, client_token) = crate::made_for_you::private_tokens(session).await.unwrap();
+            let query = match std::env::var("SONDER_PROBE_OP") {
+                Ok(op) => json!({"operationName":op,"variables":{"uri":format!("spotify:album:{id}"),"locale":"","offset":0,"limit":50},"extensions":{"persistedQuery":{"version":1,"sha256Hash":std::env::var("SONDER_PROBE_HASH").unwrap()}}}),
+                Err(_) => json!({"operationName":"queryArtistOverview","variables":{"uri":format!("spotify:artist:{id}"),"locale":"","includePrerelease":true},"extensions":{"persistedQuery":{"version":1,"sha256Hash":OVERVIEW_HASH}}}),
+            };
+            let body = crate::made_for_you::client().unwrap().post(ENDPOINT).bearer_auth(&token).header("client-token", client_token).header("content-type","application/json").body(query.to_string()).send().await.unwrap().bytes().await.unwrap().to_vec();
+            let body: Value = serde_json::from_slice(&body).unwrap();
+            std::fs::write(std::env::var("SONDER_PROBE_OUT").unwrap_or_else(|_| "probe.json".into()), serde_json::to_string_pretty(&body).unwrap()).unwrap();
+        });
+    }
+
+    #[test]
+    fn plays_are_read_by_song_id() {
+        let body = json!({"data": {"albumUnion": {"tracks": {"items": [
+            {"track": {"uri": "spotify:track:a", "playcount": "1234567"}},
+            {"track": {"uri": "spotify:track:b", "playcount": 9}},
+            {"track": {"uri": "spotify:track:c"}},
+            {"track": {"uri": "spotify:episode:d", "playcount": "5"}},
+        ]}}}});
+        let plays = plays_in(&body, "/data/albumUnion/tracks/items");
+        assert_eq!(plays.len(), 2);
+        assert_eq!(plays["a"], 1_234_567);
+        assert_eq!(plays["b"], 9);
+        assert!(plays_in(&json!({}), "/data/albumUnion/tracks/items").is_empty());
+    }
 
     #[test]
     fn the_count_is_read_as_a_number_or_digits() {

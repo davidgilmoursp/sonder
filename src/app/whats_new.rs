@@ -44,6 +44,13 @@ const MONTHS: &[Month] = &[
                 date: "Dec 3, 2026",
                 releases: &[
                     Release {
+                        version: "0.8.94",
+                        notes: &[Note(
+                            New,
+                            "Songs on an album and an artist's Popular list show how many plays they have, where the album name used to be. One request each, as on Spotify.",
+                        )],
+                    },
+                    Release {
                         version: "0.8.93",
                         notes: &[
                             Note(
