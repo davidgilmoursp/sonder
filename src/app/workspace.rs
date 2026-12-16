@@ -334,6 +334,9 @@ impl Workspace {
                         this.load_playlist(playlist.clone(), cx);
                         this.open_playlist(*origin, cx);
                     }
+                    sidebar::SidebarEvent::OpenAlbum { album, origin } => {
+                        this.open_album(album.clone(), *origin, cx)
+                    }
                     sidebar::SidebarEvent::CreatePlaylist => this.open_create_playlist(cx),
                     sidebar::SidebarEvent::DeletePlaylist(playlist) => {
                         this.open_delete_playlist(playlist.clone(), cx)

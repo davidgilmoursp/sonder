@@ -10,6 +10,10 @@ pub(super) enum SidebarEvent {
         playlist: model::Playlist,
         origin: Route,
     },
+    OpenAlbum {
+        album: model::AlbumRef,
+        origin: Route,
+    },
     /// The dashed button shown while there are no playlists.
     CreatePlaylist,
     /// "Delete playlist" was chosen in a playlist's right-click menu.
@@ -106,6 +110,16 @@ struct RowTransition {
 }
 
 /// One line of section-label text: the body size times GPUI's default line height.
+/// How long the Albums section takes to arrive or leave.
+const ALBUMS_SETTLE: f32 = 0.32;
+/// The album row starts this long after the label, so the two read as one
+/// motion that settles downwards.
+const ALBUMS_ROW_DELAY: f32 = 0.07;
+/// Pinned albums shown before the section scrolls.
+const ALBUMS_VISIBLE_ROWS: usize = 4;
+/// A sidebar row, as `h_11`.
+const SIDEBAR_ROW_HEIGHT: Rems = Rems(2.75);
+
 const SECTION_LABEL_HEIGHT: Rems = Rems(0.8125 * 1.618_034);
 
 /// Shrinks `block` toward nothing as `progress` falls from 1, and takes back the
@@ -119,6 +133,72 @@ fn collapsing(block: Div, progress: f32, natural: Rems, gap: Rems) -> Div {
         .h(natural * progress)
         .overflow_hidden()
         .mb(Rems(-gap.0 * (1. - progress)))
+}
+
+/// The Albums section arriving and leaving: a short tween on a strong
+/// ease-out, which can be turned around part-way.
+#[derive(Default)]
+struct AlbumsMotion {
+    /// Set once the pins have been read, so a launch with pins already saved
+    /// shows them at once instead of animating them in.
+    primed: bool,
+    shown: bool,
+    from: f32,
+    started: Option<std::time::Instant>,
+}
+
+impl AlbumsMotion {
+    fn target(&self) -> f32 {
+        if self.shown { 1. } else { 0. }
+    }
+
+    /// How far in the section is, and how far in its row is: the row lags a
+    /// little on the way in.
+    fn at(&self, now: std::time::Instant) -> (f32, f32) {
+        let Some(start) = self.started else {
+            return (self.target(), self.target());
+        };
+        let elapsed = now.saturating_duration_since(start).as_secs_f32();
+        let ease = ease_out_quint();
+        let lerp = |t: f32| self.from + (self.target() - self.from) * ease(t.clamp(0., 1.));
+        let section = lerp(elapsed / ALBUMS_SETTLE);
+        let row = if self.shown {
+            lerp((elapsed - ALBUMS_ROW_DELAY) / (ALBUMS_SETTLE - ALBUMS_ROW_DELAY))
+        } else {
+            section
+        };
+        (section, row)
+    }
+
+    fn running(&self, now: std::time::Instant) -> bool {
+        self.started
+            .is_some_and(|start| now.saturating_duration_since(start).as_secs_f32() < ALBUMS_SETTLE)
+    }
+
+    /// Follows whether any album is pinned. `animate` is false for reduced
+    /// motion, which snaps.
+    fn follow(&mut self, wanted: bool, loaded: bool, animate: bool, now: std::time::Instant) {
+        if !self.primed {
+            if loaded {
+                self.primed = true;
+                self.shown = wanted;
+                self.from = self.target();
+            }
+            return;
+        }
+        if self.shown != wanted {
+            self.from = self.at(now).0;
+            self.shown = wanted;
+            self.started = animate.then_some(now);
+            if !animate {
+                self.from = self.target();
+            }
+        }
+        if self.started.is_some() && !self.running(now) {
+            self.started = None;
+            self.from = self.target();
+        }
+    }
 }
 
 /// The library navigation rail.
@@ -137,6 +217,11 @@ pub(super) struct Sidebar {
     pinned_count: usize,
     playlist_scroll: gpui_kit::UniformListScrollHandle,
     active_playlist: Option<String>,
+    active_album: Option<String>,
+    /// The pinned albums last drawn. Kept while the section leaves, after the
+    /// last one is unpinned, so it has something to fade.
+    albums_shown: Arc<[model::Album]>,
+    albums_motion: AlbumsMotion,
     /// The playlist whose right-click menu is open, and where it was opened.
     playlist_menu: Option<(model::Playlist, gpui_kit::Point<Pixels>)>,
     reorder_generation: usize,
@@ -197,6 +282,9 @@ impl Sidebar {
             pinned_count: 0,
             playlist_scroll: gpui_kit::UniformListScrollHandle::new(),
             active_playlist: None,
+            active_album: None,
+            albums_shown: Arc::from([]),
+            albums_motion: AlbumsMotion::default(),
             playlist_menu: None,
             reorder_generation: 0,
             reorder_position: 0,
@@ -216,6 +304,122 @@ impl Sidebar {
             whats_new_unseen: whats_new::unseen(),
             update: None,
         }
+    }
+
+    /// The pinned albums, under the playlists. `section` and `row` are how far
+    /// in each is, 0 to 1, so the label settles first and the rows follow.
+    fn albums_section(
+        &self,
+        section: f32,
+        row: f32,
+        row_pad: Rems,
+        progress: f32,
+        palette: CadencePalette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let collapsed = self.collapsed;
+        let labels_shown = !collapsed || progress > 0.001;
+        let shown = self.albums_shown.clone();
+        let selected_album = (self.route == Route::Album)
+            .then(|| self.active_album.clone())
+            .flatten();
+        let pinned_origin = self.pinned_origin;
+        let visible = shown.len().min(ALBUMS_VISIBLE_ROWS);
+        let gap = Rems(0.5);
+        let rows_height = SIDEBAR_ROW_HEIGHT * visible as f32;
+        let natural = if labels_shown {
+            SECTION_LABEL_HEIGHT + gap + rows_height
+        } else {
+            rows_height
+        };
+        let drop = |amount: f32| px(-6. * (1. - amount));
+        let rows = shown.iter().enumerate().map(|(index, album)| {
+            let selected = selected_album.as_deref() == Some(album.source_id.as_str());
+            let base = if selected {
+                palette.selection
+            } else {
+                palette.canvas
+            };
+            let reference = model::AlbumRef {
+                name: album.name.clone(),
+                source_id: Some(album.source_id.clone()),
+                spotify_uri: album.spotify_uri.clone(),
+                artwork_url: album.artwork_url.clone(),
+            };
+            components::row_button(palette, ("pinned-album", index))
+                .test_support()
+                .h_11()
+                .w_full()
+                .min_w_0()
+                .bg(rgb(base))
+                .aria_selected(selected)
+                .rounded_lg()
+                .map(move |row| {
+                    if progress <= 0. {
+                        row.justify_center()
+                    } else {
+                        row.justify_start().px(row_pad)
+                    }
+                })
+                .gap_2()
+                .text_sm()
+                .text_color(rgb(palette.text))
+                .hover(move |style| style.bg(rgb(palette.control_hover)))
+                .child(components::artwork(
+                    palette,
+                    &self.image_cache,
+                    album.artwork_url.as_deref(),
+                    tokens::SIDEBAR_PLAYLIST_ARTWORK,
+                    CadenceIcon::MusicNote,
+                ))
+                .when(labels_shown, |row| {
+                    row.child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_ellipsis()
+                            .line_clamp(1)
+                            .opacity(progress)
+                            .child(album.name.clone()),
+                    )
+                })
+                .when(collapsed, |row| {
+                    rail_tooltip(row, album.name.clone(), self.tooltip_anchor.clone())
+                })
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(SidebarEvent::OpenAlbum {
+                        album: reference.clone(),
+                        origin: pinned_origin,
+                    })
+                }))
+        });
+        let label = div()
+            .relative()
+            .top(drop(section))
+            .opacity(section)
+            .child(div().child(components::section_label(palette, "Albums")));
+        let list = div()
+            .id("sidebar-albums")
+            .test_support()
+            .relative()
+            .top(drop(row))
+            .opacity(row)
+            .max_h(SIDEBAR_ROW_HEIGHT * ALBUMS_VISIBLE_ROWS as f32)
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .children(rows);
+        collapsing(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .when(labels_shown, |block| block.child(label))
+                .child(list),
+            section,
+            natural,
+            Rems(1.),
+        )
     }
 
     /// Called once the notes are opened.
@@ -355,12 +559,15 @@ impl Sidebar {
         route: Route,
         pinned_origin: Route,
         active_playlist: Option<String>,
+        active_album: Option<String>,
         cx: &mut Context<Self>,
     ) {
         if self.route != route
             || self.pinned_origin != pinned_origin
             || self.active_playlist != active_playlist
+            || self.active_album != active_album
         {
+            self.active_album = active_album;
             if route == Route::Playlist
                 && self.active_playlist != active_playlist
                 && let Some(position) = self.playlist_order.iter().position(|index| {
@@ -693,6 +900,8 @@ impl Sidebar {
             library.playlists().clone()
         };
         let pins = library.pinned_playlists().clone();
+        let pinned_albums = library.pinned_albums().clone();
+        let albums_loaded = library.pinned_albums_loaded();
         // Nothing to list once the library has settled: offer the first one.
         let show_create = playlists.is_empty() && library.loaded();
         let catalog_changed = !Arc::ptr_eq(&self.playlist_source, &playlists);
@@ -735,6 +944,16 @@ impl Sidebar {
             // Local favorite/history writes can return an equal new pin snapshot.
             // Adopt its Arc without rebuilding the playlist order.
             self.pinned_source = pins;
+        }
+        let now = cx.background_executor().now();
+        let albums_wanted = !pinned_albums.is_empty();
+        if albums_wanted {
+            self.albums_shown = pinned_albums;
+        }
+        self.albums_motion
+            .follow(albums_wanted, albums_loaded, !cx.reduce_motion(), now);
+        if self.albums_motion.running(now) {
+            window.request_animation_frame();
         }
         let pinned_count = self.pinned_count;
         let order = self.playlist_order.clone();
@@ -974,19 +1193,20 @@ impl Sidebar {
                         list.child(components::scrollbar(&self.playlist_scroll))
                     }),
             );
-        let rail = collapsed && progress <= 0.001;
+        // One layout for every width. The row's side padding already narrows it
+        // to the size of a cover when the rail closes, so the button only has to
+        // ease its height and corners to match, and let its label fade and clip
+        // away. Nothing switches layout part-way through the glide.
+        let cover = tokens::SIDEBAR_PLAYLIST_ARTWORK;
+        let create_height = cover.size + (Rems(2.75) - cover.size) * progress;
+        let create_radius = cover.radius + (Rems(0.5) - cover.radius) * progress;
         let create_button = components::button(palette, "sidebar-create-playlist")
             .test_support()
             .aria_label("Create playlist")
-            .h(Rems(2.75))
-            .when(rail, |button| {
-                // The rail shows just the plus, in the size of a cover.
-                button
-                    .size(tokens::SIDEBAR_PLAYLIST_ARTWORK.size)
-                    .mx_auto()
-                    .rounded(tokens::SIDEBAR_PLAYLIST_ARTWORK.radius)
-            })
-            .when(!rail, |button| button.w_full().rounded_lg().gap_2())
+            .w_full()
+            .h(create_height)
+            .rounded(create_radius)
+            .overflow_hidden()
             .flex()
             .items_center()
             .justify_center()
@@ -1006,8 +1226,19 @@ impl Sidebar {
                 tokens::CONTROL_ICON,
                 palette.text_muted,
             ))
-            .when(!rail, |button| {
-                button.child(div().whitespace_nowrap().child("Create playlist"))
+            .when(labels_shown, |button| {
+                button.child(
+                    div()
+                        .id("sidebar-create-label")
+                        .test_support()
+                        .flex_none()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .ml(Rems(0.5) * progress)
+                        .max_w(Rems(9.) * progress)
+                        .opacity(progress)
+                        .child("Create playlist"),
+                )
             })
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::CreatePlaylist)));
         let create_section = div()
@@ -1027,6 +1258,9 @@ impl Sidebar {
                 )
             })
             .child(create_button);
+        let (albums_in, albums_row_in) = self.albums_motion.at(now);
+        let albums_section = (!self.albums_shown.is_empty() && albums_in > 0.)
+            .then(|| self.albums_section(albums_in, albums_row_in, row_pad, progress, palette, cx));
         let toggle_focus_visible = components::is_focus_visible(&self.toggle_focus, window);
         let brand_fill = div()
             .h_12()
@@ -1208,6 +1442,7 @@ impl Sidebar {
                                 }),
                         )
                     })
+                    .children(albums_section)
                     .when(show_create, |panel| {
                         panel.child(create_section).child(div().flex_1())
                     })

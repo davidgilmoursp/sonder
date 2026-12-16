@@ -265,6 +265,15 @@ impl BlockingStore {
             .await
     }
 
+    async fn set_album_pinned(&self, album: Album, pinned: bool) -> Result<()> {
+        self.call(move |store| store.set_album_pinned(&album, pinned))
+            .await
+    }
+
+    async fn pinned_albums(&self) -> Result<Vec<Album>> {
+        self.call(|store| store.pinned_albums()).await
+    }
+
     async fn add_history(&self, track: Track) -> Result<()> {
         self.call(move |store| store.add_history(&track)).await
     }
@@ -517,6 +526,10 @@ pub enum BackendCommand {
         playlist: Playlist,
         pinned: bool,
     },
+    SetAlbumPinned {
+        album: Album,
+        pinned: bool,
+    },
     /// Makes an empty private playlist and answers with it.
     CreatePlaylist {
         name: String,
@@ -613,6 +626,10 @@ pub enum BackendEvent {
     /// The boot revalidation matched the cached library; nothing to replace.
     LibraryUnchanged {
         generation: u64,
+    },
+    /// The albums pinned to the sidebar, newest first.
+    PinnedAlbumsLoaded {
+        albums: Vec<Album>,
     },
     LocalStateLoaded {
         favorites: Vec<Track>,
@@ -1853,6 +1870,9 @@ impl Worker {
                 );
                 Ok(())
             }
+            BackendCommand::SetAlbumPinned { album, pinned } => {
+                self.set_album_pinned(album, pinned).await
+            }
             BackendCommand::SetPlaylistPinned { playlist, pinned } => {
                 self.set_playlist_pinned(playlist, pinned).await
             }
@@ -2312,6 +2332,12 @@ impl Worker {
 
     async fn set_playlist_pinned(&mut self, playlist: Playlist, pinned: bool) -> Result<()> {
         self.store.set_playlist_pinned(playlist, pinned).await?;
+        send_local_state(&self.store, &self.events).await;
+        Ok(())
+    }
+
+    async fn set_album_pinned(&mut self, album: Album, pinned: bool) -> Result<()> {
+        self.store.set_album_pinned(album, pinned).await?;
         send_local_state(&self.store, &self.events).await;
         Ok(())
     }
@@ -5145,6 +5171,14 @@ async fn send_local_state(store: &BlockingStore, events: &EventSender) {
                     pinned_playlists,
                     recently_played,
                 })
+                .await;
+        }
+        Err(error) => send_error(events, error).await,
+    }
+    match store.pinned_albums().await {
+        Ok(albums) => {
+            let _ = events
+                .send(BackendEvent::PinnedAlbumsLoaded { albums })
                 .await;
         }
         Err(error) => send_error(events, error).await,

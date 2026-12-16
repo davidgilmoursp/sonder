@@ -35,6 +35,7 @@ enum Scene {
     PlaylistsLoading,
     PlaylistTracks,
     PlaylistXray,
+    PlaylistMore,
     PlaylistHover,
     PlaylistCollapsed,
     UpdateAvailable,
@@ -137,6 +138,7 @@ fn scenes() -> Vec<(&'static str, Scene)> {
         ("playlists-loading", Scene::PlaylistsLoading),
         ("playlist-tracks", Scene::PlaylistTracks),
         ("playlist-xray", Scene::PlaylistXray),
+        ("playlist-more", Scene::PlaylistMore),
         ("sidebar-playlist-hover", Scene::PlaylistHover),
         ("sidebar-collapsed", Scene::PlaylistCollapsed),
         ("update-available", Scene::UpdateAvailable),
@@ -408,7 +410,7 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
                     workspace.library.update(cx, |library, cx| library.clear(cx));
                     workspace.navigate(Route::Playlists, cx);
                 }
-                Scene::PlaylistDenied | Scene::PlaylistTracks | Scene::PlaylistXray | Scene::PlaylistHover | Scene::PlaylistZoomSmall | Scene::PlaylistZoomLarge | Scene::PlaylistCollapsed | Scene::PlaylistTooltip | Scene::PlaylistTail | Scene::PinnedPlaylist => {
+                Scene::PlaylistDenied | Scene::PlaylistTracks | Scene::PlaylistXray | Scene::PlaylistMore | Scene::PlaylistHover | Scene::PlaylistZoomSmall | Scene::PlaylistZoomLarge | Scene::PlaylistCollapsed | Scene::PlaylistTooltip | Scene::PlaylistTail | Scene::PinnedPlaylist => {
                     let artwork_url = "https://fixtures.invalid/sidebar-cover.png";
                     let cover = image::RgbaImage::from_fn(64, 64, |x, y| image::Rgba([45 + (x*2) as u8, 50 + (y*2) as u8, 160, 255]));
                     services::AppServices::image_cache(cx).update(cx, |cache, _| cache.seed_artist_fixture(artwork_url, Arc::new(gpui_kit::RenderImage::new([image::Frame::new(cover)]))));
@@ -1165,7 +1167,18 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
             .unwrap();
             settle(&mut cx, handle.into());
         }
+        Scene::PlaylistMore => {
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.click("playlist-more", cx)
+            })
+            .unwrap();
+            settle(&mut cx, handle.into());
+        }
         Scene::PlaylistXray => {
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.click("playlist-more", cx)
+            })
+            .unwrap();
             cx.update_window(handle.into(), |_, window, cx| {
                 window.click("playlist-xray", cx)
             })

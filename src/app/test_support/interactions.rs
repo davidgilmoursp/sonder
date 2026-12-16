@@ -1717,6 +1717,24 @@ fn loaded_playlist_row_opens_album_without_fetching_more_tracks() {
     fixture.no_commands();
 }
 
+/// Opens the playlist's "…" menu and picks X-ray from it.
+fn toggle_xray(fixture: &mut Fixture) {
+    fixture.update(|window, cx| window.click("playlist-more", cx));
+    fixture.update(|window, cx| {
+        assert!(
+            window.try_find("playlist-pin").is_some(),
+            "Pin is in the same menu"
+        );
+        window.click("playlist-xray", cx)
+    });
+    fixture.update(|window, _| {
+        assert!(
+            window.try_find("playlist-more-menu").is_none(),
+            "the menu closes after a choice"
+        );
+    });
+}
+
 #[test]
 fn xray_asks_for_the_loaded_songs_once_and_shows_them_beside_each_song() {
     let mut fixture = Fixture::new(false);
@@ -1744,7 +1762,7 @@ fn xray_asks_for_the_loaded_songs_once_and_shows_them_beside_each_song() {
     fixture.no_commands();
     fixture.update(|window, _| assert!(window.try_find(("track-xray", 0usize)).is_none()));
 
-    fixture.update(|window, cx| window.click("playlist-xray", cx));
+    toggle_xray(&mut fixture);
     let BackendCommand::LoadAudioFeatures { track_ids, respond } =
         fixture.backend.commands.try_recv().unwrap()
     else {
@@ -1778,7 +1796,7 @@ fn xray_asks_for_the_loaded_songs_once_and_shows_them_beside_each_song() {
     fixture.no_commands();
 
     // Off again: the album column comes back.
-    fixture.update(|window, cx| window.click("playlist-xray", cx));
+    toggle_xray(&mut fixture);
     fixture.update(|window, _| assert!(window.try_find(("track-xray", 0usize)).is_none()));
     fixture.no_commands();
 }
@@ -1806,7 +1824,7 @@ fn a_failed_xray_says_so_and_asks_again_next_time() {
         }))
         .unwrap();
     fixture.update(|_, _| {});
-    fixture.update(|window, cx| window.click("playlist-xray", cx));
+    toggle_xray(&mut fixture);
     let BackendCommand::LoadAudioFeatures { respond, .. } =
         fixture.backend.commands.try_recv().unwrap()
     else {
@@ -1817,8 +1835,8 @@ fn a_failed_xray_says_so_and_asks_again_next_time() {
     // A failure is not retried by itself.
     fixture.no_commands();
     // Turning it off and on again asks again.
-    fixture.update(|window, cx| window.click("playlist-xray", cx));
-    fixture.update(|window, cx| window.click("playlist-xray", cx));
+    toggle_xray(&mut fixture);
+    toggle_xray(&mut fixture);
     assert!(matches!(
         fixture.backend.commands.try_recv().unwrap(),
         BackendCommand::LoadAudioFeatures { .. }
@@ -3480,6 +3498,86 @@ fn library_without_playlists(fixture: &mut Fixture) {
                 cx,
             );
         });
+    });
+}
+
+#[test]
+fn the_create_playlist_button_narrows_with_the_sidebar_instead_of_overflowing_or_jumping() {
+    let mut fixture = Fixture::new(false);
+    library_without_playlists(&mut fixture);
+    let workspace = fixture.workspace.clone().expect("workspace fixture");
+    let sidebar_width = move |cx: &mut App| {
+        let workspace = workspace.upgrade().expect("live workspace");
+        workspace.read(cx).sidebar.read(cx).rendered_width()
+    };
+    let measure = |fixture: &mut Fixture| {
+        fixture.update(|window, cx| {
+            let button = window.find("sidebar-create-playlist").bounds();
+            let label = window
+                .try_find("sidebar-create-label")
+                .map(|label| label.bounds());
+            (
+                f32::from(button.size.width),
+                f32::from(button.right()),
+                label.map(|label| f32::from(label.right())),
+                f32::from(sidebar_width(cx).to_pixels(window.rem_size())),
+                f32::from(button.size.height),
+            )
+        })
+    };
+    let (full, _, _, _, full_height) = measure(&mut fixture);
+    let logo = point(px(20.), px(20.));
+    fixture.update(|window, cx| window.click_at("sidebar-toggle", logo, cx));
+    let mut widths = vec![full];
+    let mut heights = vec![full_height];
+    for _ in 0..90 {
+        fixture.update(|window, cx| {
+            window.simulate_next_frame(cx);
+        });
+        fixture.cx.advance_clock(Duration::from_millis(16));
+        let (width, right, label_right, rail, height) = measure(&mut fixture);
+        assert!(
+            right <= rail + 0.5,
+            "the button stays inside the rail while it narrows: right {right}, rail {rail}"
+        );
+        if let Some(label_right) = label_right {
+            assert!(
+                label_right <= right + 0.5,
+                "the label never spills out of the button: {label_right} > {right}"
+            );
+        }
+        widths.push(width);
+        heights.push(height);
+    }
+    let last = *widths.last().unwrap();
+    assert!(
+        last < full * 0.4,
+        "it ends narrow, as a cover: {full} to {last}"
+    );
+    // The glide is smooth: no frame changes the width by more than a third of
+    // the whole way, which is what snapping from one layout to the other did.
+    let travel = full - last;
+    assert!(
+        widths
+            .windows(2)
+            .all(|pair| (pair[0] - pair[1]).abs() < travel / 3.),
+        "no jump in the button's width: {widths:?}"
+    );
+    // Its height and corners ease too, instead of snapping to the rail's shape
+    // on the last frame.
+    let shrink = full_height - *heights.last().unwrap();
+    assert!(shrink > 0., "it ends shorter: {heights:?}");
+    assert!(
+        heights
+            .windows(2)
+            .all(|pair| (pair[0] - pair[1]).abs() < shrink / 3.),
+        "no jump in the button's height: {heights:?}"
+    );
+    fixture.update(|window, _| {
+        assert!(
+            window.try_find("sidebar-create-label").is_none(),
+            "the label is gone once the rail has closed"
+        );
     });
 }
 
@@ -7815,4 +7913,173 @@ fn local_songs_have_no_player_bar_heart() {
     fixture.update(|window, _| {
         assert!(window.try_find("player-like").is_none());
     });
+}
+
+fn pinned_album(id: &str) -> model::Album {
+    model::Album {
+        provider: model::Provider::Spotify,
+        source_id: id.into(),
+        spotify_uri: Some(format!("spotify:album:{id}")),
+        name: format!("Album {id}").into(),
+        artists: vec![],
+        release_date: None,
+        artwork_url: None,
+        track_count: Some(10),
+    }
+}
+
+/// The library after the launch has read what is saved on this computer.
+fn local_state_loaded(fixture: &mut Fixture) {
+    fixture.update(|_, cx| {
+        services::AppServices::library(cx).update(cx, |library, cx| {
+            library.handle_backend_event(
+                BackendEvent::LocalStateLoaded {
+                    favorites: vec![],
+                    pinned_playlists: vec![],
+                    recently_played: vec![],
+                },
+                0,
+                cx,
+            );
+        });
+    });
+}
+
+fn pin_albums(fixture: &mut Fixture, albums: Vec<model::Album>) {
+    fixture.update(|_, cx| {
+        services::AppServices::library(cx).update(cx, |library, cx| {
+            library.handle_backend_event(BackendEvent::PinnedAlbumsLoaded { albums }, 0, cx);
+        });
+    });
+}
+
+fn albums_section_height(fixture: &mut Fixture) -> f32 {
+    fixture.update(|window, _| {
+        window
+            .try_find("sidebar-albums")
+            .map_or(0., |list| f32::from(list.bounds().size.height))
+    })
+}
+
+#[test]
+fn a_pinned_album_opens_from_the_sidebar_and_is_highlighted_there() {
+    let mut fixture = Fixture::new(false);
+    library_without_playlists(&mut fixture);
+    fixture.update(|_, cx| cx.set_reduce_motion(true));
+    pin_albums(&mut fixture, vec![pinned_album("b"), pinned_album("a")]);
+    fixture.update(|window, _| {
+        let first = window.find(("pinned-album", 0usize)).bounds();
+        let second = window.find(("pinned-album", 1usize)).bounds();
+        assert!(first.top() < second.top(), "newest pin first");
+    });
+    fixture.update(|window, cx| window.click(("pinned-album", 1usize), cx));
+    let BackendCommand::LoadAlbum { source_id, .. } = fixture.backend.commands.try_recv().unwrap()
+    else {
+        panic!("opening a pinned album asks for it")
+    };
+    assert_eq!(source_id, "a");
+}
+
+#[test]
+fn the_albums_section_eases_in_when_one_is_pinned_and_out_when_none_are_left() {
+    let mut fixture = Fixture::new(false);
+    library_without_playlists(&mut fixture);
+    // The launch reads nothing pinned, so a later pin is news.
+    pin_albums(&mut fixture, vec![]);
+    fixture.update(|_, _| {});
+    assert_eq!(albums_section_height(&mut fixture), 0.);
+
+    pin_albums(&mut fixture, vec![pinned_album("a")]);
+    let mut heights = vec![albums_section_height(&mut fixture)];
+    for _ in 0..40 {
+        fixture.update(|window, cx| {
+            window.simulate_next_frame(cx);
+        });
+        fixture.cx.advance_clock(Duration::from_millis(16));
+        heights.push(albums_section_height(&mut fixture));
+    }
+    let settled = *heights.last().unwrap();
+    assert!(settled > 0., "the album row ends up on screen: {heights:?}");
+    assert!(
+        heights[0] < settled * 0.5,
+        "it starts well short of its place: {heights:?}"
+    );
+    assert!(
+        heights.windows(2).all(|pair| pair[1] >= pair[0] - 0.5),
+        "it only grows on the way in: {heights:?}"
+    );
+
+    pin_albums(&mut fixture, vec![]);
+    let mut leaving = vec![albums_section_height(&mut fixture)];
+    for _ in 0..40 {
+        fixture.update(|window, cx| {
+            window.simulate_next_frame(cx);
+        });
+        fixture.cx.advance_clock(Duration::from_millis(16));
+        leaving.push(albums_section_height(&mut fixture));
+    }
+    assert_eq!(*leaving.last().unwrap(), 0., "it is gone: {leaving:?}");
+    assert!(
+        leaving.windows(2).all(|pair| pair[1] <= pair[0] + 0.5),
+        "it only shrinks on the way out: {leaving:?}"
+    );
+}
+
+#[test]
+fn albums_already_pinned_at_launch_are_there_without_animating() {
+    let mut fixture = Fixture::new(false);
+    library_without_playlists(&mut fixture);
+    // A render between the two events must not make the pin look new.
+    local_state_loaded(&mut fixture);
+    fixture.update(|_, _| {});
+    pin_albums(&mut fixture, vec![pinned_album("a")]);
+    assert!(albums_section_height(&mut fixture) > 0.);
+    fixture.update(|window, _| assert!(window.try_find(("pinned-album", 0usize)).is_some()));
+}
+
+#[test]
+fn the_album_menu_pins_and_unpins_the_album() {
+    let mut fixture = Fixture::new(false);
+    let workspace = fixture.workspace.clone().unwrap();
+    fixture.update(|_, cx| {
+        workspace.upgrade().unwrap().update(cx, |workspace, cx| {
+            workspace.open_album(
+                model::AlbumRef {
+                    name: "a".into(),
+                    source_id: Some("a".into()),
+                    ..Default::default()
+                },
+                Route::LikedSongs,
+                cx,
+            );
+        })
+    });
+    let BackendCommand::LoadAlbum { respond, .. } = fixture.backend.commands.try_recv().unwrap()
+    else {
+        panic!("album request")
+    };
+    respond
+        .send(Ok((pinned_album("a"), (0..3).map(track).collect())))
+        .unwrap();
+    fixture.update(|_, _| {});
+    fixture.update(|window, cx| window.click("album-more", cx));
+    fixture.update(|window, cx| window.click("album-pin", cx));
+    let BackendCommand::SetAlbumPinned { album, pinned } =
+        fixture.backend.commands.try_recv().unwrap()
+    else {
+        panic!("pinning is saved")
+    };
+    assert!(pinned);
+    assert_eq!(album.source_id, "a");
+
+    // Once saved, the menu offers to take it off again.
+    pin_albums(&mut fixture, vec![pinned_album("a")]);
+    fixture.update(|window, cx| window.click("album-more", cx));
+    fixture.update(|window, cx| window.click("album-pin", cx));
+    let BackendCommand::SetAlbumPinned { pinned, .. } =
+        fixture.backend.commands.try_recv().unwrap()
+    else {
+        panic!("unpinning is saved")
+    };
+    assert!(!pinned);
 }

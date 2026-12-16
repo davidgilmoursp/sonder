@@ -34,6 +34,9 @@ pub(super) struct Library {
     loaded: bool,
     favorites: Arc<[model::Track]>,
     pinned_playlists: Arc<[model::Playlist]>,
+    pinned_albums: Arc<[model::Album]>,
+    /// The saved pins have been read once, so a later change is the listener's.
+    pinned_albums_loaded: bool,
     recently_played: Arc<[model::Track]>,
     local_loaded: bool,
     reload: Option<gpui_kit::Task<()>>,
@@ -89,6 +92,8 @@ impl Library {
             loaded: false,
             favorites: Arc::default(),
             pinned_playlists: Arc::default(),
+            pinned_albums: Arc::default(),
+            pinned_albums_loaded: false,
             recently_played: Arc::default(),
             local_loaded: false,
             reload: None,
@@ -167,6 +172,14 @@ impl Library {
 
     pub(super) fn favorites(&self) -> &Arc<[model::Track]> {
         &self.favorites
+    }
+
+    pub(super) fn pinned_albums(&self) -> &Arc<[model::Album]> {
+        &self.pinned_albums
+    }
+
+    pub(super) fn pinned_albums_loaded(&self) -> bool {
+        self.pinned_albums_loaded
     }
 
     pub(super) fn pinned_playlists(&self) -> &Arc<[model::Playlist]> {
@@ -448,6 +461,23 @@ impl Library {
         .detach();
     }
 
+    pub(super) fn is_album_pinned(&self, source_id: &str) -> bool {
+        self.pinned_albums
+            .iter()
+            .any(|candidate| candidate.source_id == source_id)
+    }
+
+    pub(super) fn set_album_pinned(
+        &mut self,
+        album: model::Album,
+        pinned: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        cx.notify();
+        self.backend
+            .send(BackendCommand::SetAlbumPinned { album, pinned })
+    }
+
     pub(super) fn is_playlist_pinned(&self, playlist: &model::Playlist) -> bool {
         self.pinned_playlists.iter().any(|candidate| {
             candidate.provider == playlist.provider && candidate.source_id == playlist.source_id
@@ -682,6 +712,10 @@ impl Library {
                 self.recently_played = recently_played.into();
                 self.local_loaded = true;
                 cx.emit(LibraryLoaded);
+            }
+            BackendEvent::PinnedAlbumsLoaded { albums } => {
+                self.pinned_albums = albums.into();
+                self.pinned_albums_loaded = true;
             }
             event => return Some(event),
         }

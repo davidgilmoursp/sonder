@@ -9,7 +9,7 @@ use rusqlite::{Connection, OptionalExtension as _, params};
 
 use crate::{
     local_files::IndexEntry,
-    model::{CachedLibrary, LibraryFingerprint, Playlist, QueueItem, Track},
+    model::{Album, CachedLibrary, LibraryFingerprint, Playlist, QueueItem, Track},
 };
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -360,6 +360,14 @@ impl Store {
                  provider TEXT NOT NULL,
                  source_id TEXT NOT NULL,
                  playlist_json TEXT NOT NULL,
+                 created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+                 PRIMARY KEY (provider, source_id)
+             );
+
+             CREATE TABLE IF NOT EXISTS pinned_albums (
+                 provider TEXT NOT NULL,
+                 source_id TEXT NOT NULL,
+                 album_json TEXT NOT NULL,
                  created_at INTEGER NOT NULL DEFAULT (unixepoch()),
                  PRIMARY KEY (provider, source_id)
              );
@@ -1065,6 +1073,36 @@ impl Store {
         rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
     }
 
+    pub fn set_album_pinned(&mut self, album: &Album, pinned: bool) -> Result<()> {
+        if pinned {
+            self.connection.execute(
+                "INSERT INTO pinned_albums (provider, source_id, album_json)
+                 VALUES (?1, ?2, ?3)
+                 ON CONFLICT (provider, source_id) DO UPDATE SET album_json = excluded.album_json",
+                params![
+                    album.provider.as_str(),
+                    album.source_id,
+                    serde_json::to_string(album)?
+                ],
+            )?;
+        } else {
+            self.connection.execute(
+                "DELETE FROM pinned_albums WHERE provider = ?1 AND source_id = ?2",
+                params![album.provider.as_str(), album.source_id],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Newest pin first.
+    pub fn pinned_albums(&self) -> Result<Vec<Album>> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT album_json FROM pinned_albums ORDER BY created_at DESC, rowid DESC")?;
+        let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+        rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
+    }
+
     pub fn add_history(&mut self, track: &Track) -> Result<()> {
         let transaction = self.connection.transaction()?;
         transaction.execute(
@@ -1512,7 +1550,7 @@ mod tests {
     use gpui_kit::SharedString;
 
     use super::{AppPreferences, IndexEntry, Store, ThemePreference};
-    use crate::model::{LibraryFingerprint, Playlist, Provider, QueueItem, Track};
+    use crate::model::{Album, LibraryFingerprint, Playlist, Provider, QueueItem, Track};
 
     fn track(id: &str) -> Track {
         Track {
@@ -2258,5 +2296,31 @@ mod tests {
 
         store.set_playlist_pinned(&playlist, false).unwrap();
         assert!(store.pinned_playlists().unwrap().is_empty());
+    }
+
+    #[test]
+    fn albums_can_be_pinned_and_unpinned_newest_first() {
+        let mut store = Store::in_memory().unwrap();
+        let album = |id: &str| Album {
+            provider: Provider::Spotify,
+            source_id: id.to_owned(),
+            spotify_uri: Some(format!("spotify:album:{id}")),
+            name: id.into(),
+            artists: Vec::new(),
+            release_date: Some("2020".to_owned()),
+            artwork_url: None,
+            track_count: Some(9),
+        };
+
+        store.set_album_pinned(&album("first"), true).unwrap();
+        store.set_album_pinned(&album("second"), true).unwrap();
+        // Pinning again refreshes the saved copy without duplicating it.
+        store.set_album_pinned(&album("first"), true).unwrap();
+        let pinned = store.pinned_albums().unwrap();
+        assert_eq!(pinned.len(), 2);
+        assert_eq!(pinned[0], album("second"));
+
+        store.set_album_pinned(&album("second"), false).unwrap();
+        assert_eq!(store.pinned_albums().unwrap(), vec![album("first")]);
     }
 }

@@ -641,8 +641,9 @@ impl Workspace {
             .selected
             .as_ref()
             .map(|p| p.source_id.clone());
+        let active_album = self.album.read(cx).source_id();
         self.sidebar.update(cx, |sidebar, cx| {
-            sidebar.show_route(route, pinned_origin, active_playlist, cx)
+            sidebar.show_route(route, pinned_origin, active_playlist, active_album, cx)
         });
         self.close_queue(cx);
         self.close_account_menu(cx);

@@ -71,6 +71,7 @@ impl Workspace {
                 | BackendEvent::CachedLibrary { .. }
                 | BackendEvent::LibraryUnchanged { .. }
                 | BackendEvent::LocalStateLoaded { .. }
+                | BackendEvent::PinnedAlbumsLoaded { .. }
                 | BackendEvent::PlaybackReady
                 | BackendEvent::PlaybackReconnecting
                 | BackendEvent::PlaybackReconnected

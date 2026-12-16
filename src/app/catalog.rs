@@ -287,6 +287,7 @@ pub(super) struct PlaylistPage {
     xray_asked: HashSet<String>,
     xray_request: Option<gpui_kit::Task<()>>,
     xray_failed: bool,
+    more: MoreMenu,
     _list_subscription: Subscription,
     _list_observer: Subscription,
 }
@@ -318,6 +319,7 @@ impl PlaylistPage {
             xray_asked: HashSet::new(),
             xray_request: None,
             xray_failed: false,
+            more: MoreMenu::default(),
             rows: track_list::PageRows::new(cx, |page: &mut Self, cx| {
                 // Fetch the songs this part of the playlist has not loaded.
                 let songs = page.rows.songs_shown();
@@ -333,6 +335,7 @@ impl PlaylistPage {
 
     /// Takes down any open row menu, for a route change no click drove.
     pub(super) fn close_menus(&mut self, cx: &mut Context<Self>) {
+        self.more.close();
         self.track_list.update(cx, |list, cx| list.close_menu(cx));
     }
 
@@ -359,6 +362,7 @@ impl PlaylistPage {
 
     /// X-ray is asked for one playlist at a time, so another playlist starts plain.
     fn reset_xray(&mut self, cx: &mut Context<Self>) {
+        self.more.close();
         self.xray = false;
         self.xray_failed = false;
         self.xray_request = None;
@@ -1556,6 +1560,7 @@ pub(super) struct AlbumPage {
     /// Asked for beside the songs, and left out when Spotify does not say.
     plays_request: Option<gpui_kit::Task<()>>,
     player: Entity<player::Player>,
+    library: Entity<library::Library>,
     image_cache: Entity<image_cache::BoundedImageCache>,
     track_list: Entity<TrackList>,
     /// The page's scroll position: the header and songs scroll together.
@@ -1585,6 +1590,7 @@ impl AlbumPage {
             request: None,
             plays_request: None,
             player: services::AppServices::player(cx),
+            library: services::AppServices::library(cx),
             image_cache: services::AppServices::image_cache(cx),
             more: MoreMenu::default(),
             review: None,
@@ -2373,6 +2379,57 @@ impl PlaylistPage {
         let palette = appearance::Appearance::palette(cx);
         let playback_tracks = self.tracks.clone();
         let xray = self.xray;
+        let items = vec![
+            components::page_menu_item(
+                palette,
+                "playlist-pin",
+                if pinned {
+                    CadenceIcon::PinFilled
+                } else {
+                    CadenceIcon::Pin
+                },
+                if pinned { "Unpin" } else { "Pin" },
+            )
+            .test_support()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.more.close();
+                if let Some(playlist) = this.selected.clone() {
+                    this.library.update(cx, |library, cx| {
+                        library.set_playlist_pinned(playlist, !pinned, cx)
+                    });
+                }
+                cx.notify();
+            }))
+            .into_any_element(),
+            components::page_menu_item(
+                palette,
+                "playlist-xray",
+                CadenceIcon::Sparkle,
+                if xray { "Turn off X-ray" } else { "X-ray" },
+            )
+            .test_support()
+            .when(xray, |item| item.text_color(rgb(palette.link)))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.more.close();
+                this.set_xray(!this.xray, cx);
+            }))
+            .into_any_element(),
+        ];
+        let more = more_dropdown(
+            palette,
+            "playlist-more",
+            &self.more,
+            items,
+            cx.listener(|this, _, _, cx| {
+                this.more.toggle();
+                cx.notify();
+            }),
+            cx.listener(|this, _, _, cx| {
+                this.more.dismiss();
+                cx.notify();
+            }),
+            cx,
+        );
         page_header()
             .child(detail_cover(
                 palette,
@@ -2408,47 +2465,7 @@ impl PlaylistPage {
                                         this.play(&playback_tracks, cx);
                                     })),
                             )
-                            .child(
-                                components::icon_button(
-                                    palette,
-                                    "playlist-pin",
-                                    if pinned {
-                                        CadenceIcon::PinFilled
-                                    } else {
-                                        CadenceIcon::Pin
-                                    },
-                                )
-                                .bg(rgb(if pinned {
-                                    palette.selection
-                                } else {
-                                    palette.control
-                                }))
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        if let Some(playlist) = this.selected.clone() {
-                                            this.library.update(cx, |library, cx| {
-                                                library.set_playlist_pinned(playlist, !pinned, cx)
-                                            });
-                                        }
-                                        cx.notify();
-                                    },
-                                )),
-                            )
-                            .child(
-                                components::icon_pill(
-                                    palette,
-                                    "playlist-xray",
-                                    CadenceIcon::Sparkle,
-                                    "X-ray",
-                                    xray,
-                                )
-                                .test_support()
-                                .on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.set_xray(!this.xray, cx);
-                                    },
-                                )),
-                            )
+                            .child(more)
                             .when(self.xray_failed, |row| {
                                 row.child(
                                     div()
@@ -2955,6 +2972,13 @@ impl Render for ArtistPage {
 }
 
 impl AlbumPage {
+    /// The album on show, for the sidebar to highlight its pin.
+    pub(super) fn source_id(&self) -> Option<String> {
+        self.reference
+            .as_ref()
+            .and_then(|album| album.source_id.clone())
+    }
+
     fn artwork_url(&self) -> Option<String> {
         self.album
             .as_ref()
@@ -3047,6 +3071,30 @@ impl AlbumPage {
         let can_queue = !tracks.is_empty() && self.player.read(cx).now_playing().is_some();
         let playback_tracks = tracks;
         let mut items = Vec::new();
+        if let Some(album) = self.album.clone() {
+            let pinned = self.library.read(cx).is_album_pinned(&album.source_id);
+            items.push(
+                components::page_menu_item(
+                    palette,
+                    "album-pin",
+                    if pinned {
+                        CadenceIcon::PinFilled
+                    } else {
+                        CadenceIcon::Pin
+                    },
+                    if pinned { "Unpin" } else { "Pin" },
+                )
+                .test_support()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.more.close();
+                    this.library.update(cx, |library, cx| {
+                        library.set_album_pinned(album.clone(), !pinned, cx)
+                    });
+                    cx.notify();
+                }))
+                .into_any_element(),
+            );
+        }
         if can_queue {
             let tracks = playback_tracks.clone();
             items.push(
@@ -3099,6 +3147,7 @@ impl AlbumPage {
                 .into_any_element(),
             );
         }
+        let items_empty = items.is_empty();
         let more = more_dropdown(
             palette,
             "album-more",
@@ -3148,7 +3197,7 @@ impl AlbumPage {
                                         })
                                     }),
                             )
-                            .when(can_queue || can_review, |row| row.child(more)),
+                            .when(!items_empty, |row| row.child(more)),
                     ),
             )
     }
