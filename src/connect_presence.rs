@@ -65,7 +65,7 @@ impl Reporter {
         position_ms: u32,
         now: Instant,
     ) -> Option<Option<Report>> {
-        let report = track.filter(|track| !track.is_local()).and_then(|track| {
+        let report = track.and_then(|track| {
             let uri = track.spotify_uri.clone()?;
             Some(Report {
                 uri,
@@ -404,10 +404,22 @@ mod tests {
                 PutStateReason::NEW_DEVICE,
                 PutStateReason::PLAYER_STATE_CHANGED,
                 PutStateReason::PLAYER_STATE_CHANGED,
+                PutStateReason::PLAYER_STATE_CHANGED,
             ]
             .into_iter()
             .enumerate()
             {
+                if step == 3 {
+                    // A file from Local Files.
+                    state.apply(&Report {
+                        uri: crate::local_files::local_uri("Ana Lind", "Rooms", "Harbour", 200_000),
+                        duration_ms: 200_000,
+                        position_ms: 0,
+                        playing: true,
+                        album_uri: None,
+                        artist_uri: None,
+                    });
+                }
                 if step == 2 {
                     // The next song, as the player reports it.
                     state.apply(&Report {
@@ -490,15 +502,16 @@ mod tests {
     }
 
     #[test]
-    fn stopping_is_said_once_and_local_files_are_never_reported() {
+    fn stopping_is_said_once_and_a_song_with_no_address_is_not_reported() {
         let mut reporter = Reporter::default();
         let start = Instant::now();
         let song = spotify("spotify:track:a");
         reporter.next(Some(&song), true, 0, start);
         assert_eq!(reporter.next(None, false, 0, start), Some(None));
         assert_eq!(reporter.next(None, false, 0, start), None);
-        let local = track(Some("spotify:local:::x:1"), Provider::Local);
-        assert_eq!(reporter.next(Some(&local), true, 0, start), None);
+        // A song without a Spotify address has nothing to say.
+        let nameless = track(None, Provider::Spotify);
+        assert_eq!(reporter.next(Some(&nameless), true, 0, start), None);
     }
 
     #[test]

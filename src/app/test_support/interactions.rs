@@ -761,6 +761,27 @@ fn the_spotify_sharing_switch_starts_on_and_is_remembered() {
 }
 
 #[test]
+fn the_local_files_sharing_switch_starts_off_and_is_remembered() {
+    let mut fixture = Fixture::new(true);
+    fixture.update(|window, cx| window.click(("settings-tab", 1usize), cx));
+    fixture.update(|window, cx| {
+        assert_eq!(
+            window.find("settings-share-local-with-spotify").checked(),
+            Some(false)
+        );
+        window.click("settings-share-local-with-spotify", cx);
+    });
+    fixture.update(|window, cx| {
+        assert!(services::AppServices::preferences(cx).share_local_with_spotify);
+        assert_eq!(
+            window.find("settings-share-local-with-spotify").checked(),
+            Some(true)
+        );
+    });
+    fixture.no_commands();
+}
+
+#[test]
 fn tab_rings_the_autoplay_switch_and_space_toggles_it() {
     let mut fixture = Fixture::new(true);
     fixture.update(|window, cx| window.click(("settings-tab", 2usize), cx));

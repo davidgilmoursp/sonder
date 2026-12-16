@@ -12,6 +12,7 @@ pub(super) enum SettingsEvent {
     SetAutoplay(bool),
     SetNormaliseVolume(bool),
     SetShareWithSpotify(bool),
+    SetShareLocalWithSpotify(bool),
     SetKeepInTray(bool),
     SetCoverGradient(bool),
     SetStripedRows(bool),
@@ -75,6 +76,7 @@ pub(super) struct Settings {
     autoplay_focus: FocusHandle,
     normalise_focus: FocusHandle,
     spotify_share_focus: FocusHandle,
+    spotify_share_local_focus: FocusHandle,
     tray_focus: FocusHandle,
     gradient_focus: FocusHandle,
     stripes_focus: FocusHandle,
@@ -197,6 +199,7 @@ impl Settings {
             autoplay_focus: cx.focus_handle(),
             normalise_focus: cx.focus_handle(),
             spotify_share_focus: cx.focus_handle(),
+            spotify_share_local_focus: cx.focus_handle(),
             tray_focus: cx.focus_handle(),
             gradient_focus: cx.focus_handle(),
             stripes_focus: cx.focus_handle(),
@@ -1845,6 +1848,7 @@ impl Settings {
     ) -> Div {
         let enabled = services::AppServices::discord_config(cx).enabled;
         let share_with_spotify = services::AppServices::preferences(cx).share_with_spotify;
+        let share_local = services::AppServices::preferences(cx).share_local_with_spotify;
         div().mt_12()
             .child(Self::settings_section_header(palette, "Discord", "Optionally show what you're listening to on your Discord profile."))
             .child(div().mt_4().rounded_2xl().border_1().border_color(rgb(palette.border))
@@ -1855,6 +1859,12 @@ impl Settings {
                         Switch::new("settings-share-with-spotify")
                             .cursor_pointer().focus_ring(false).checked(share_with_spotify)
                             .on_click(cx.listener(|_, share: &bool, _, cx| cx.emit(SettingsEvent::SetShareWithSpotify(*share)))))))
+                .child(div().mt_5().pt_5().border_t_1().border_color(rgb(palette.border)).child(Self::playback_setting_row(palette, "Show Local Files on Spotify",
+                    "Also tells Spotify about songs from your Local Files, including their artist, album and title. Anyone who can see your Spotify activity could see them.",
+                    components::focus_ring_around(palette, &self.spotify_share_local_focus, window, cx,
+                        Switch::new("settings-share-local-with-spotify")
+                            .cursor_pointer().focus_ring(false).checked(share_local)
+                            .on_click(cx.listener(|_, share: &bool, _, cx| cx.emit(SettingsEvent::SetShareLocalWithSpotify(*share))))))))
                 .child(div().mt_5().pt_5().border_t_1().border_color(rgb(palette.border)).child(Self::playback_setting_row(palette, "Share listening activity", "Requires Discord desktop. Activity clears while paused or signed out.",
                     components::focus_ring_around(palette, &self.discord_focus, window, cx,
                         Switch::new("settings-discord-enabled")

@@ -44,6 +44,13 @@ const MONTHS: &[Month] = &[
                 date: "Dec 16, 2026",
                 releases: &[
                     Release {
+                        version: "0.8.104",
+                        notes: &[Note(
+                            Better,
+                            "New switch in Settings > Connections: Show Local Files on Spotify. It's off by default, because it sends each song's artist, album and title to Spotify.",
+                        )],
+                    },
+                    Release {
                         version: "0.8.103",
                         notes: &[Note(
                             Better,

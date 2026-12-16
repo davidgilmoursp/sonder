@@ -403,7 +403,8 @@ impl AppServices {
         // Switched off, nothing is playing as far as Spotify is concerned.
         let track = player
             .now_playing()
-            .filter(|_| self.preferences.share_with_spotify);
+            .filter(|_| self.preferences.share_with_spotify)
+            .filter(|track| !track.is_local() || self.preferences.share_local_with_spotify);
         if let Some(report) = self.spotify_report.next(
             track,
             playing,
@@ -699,6 +700,23 @@ impl AppServices {
 
     /// Whether Spotify is told what plays here. Turning it off marks the
     /// device idle at once.
+    pub(super) fn set_share_local_with_spotify(
+        share: bool,
+        cx: &mut App,
+    ) -> Option<anyhow::Result<()>> {
+        let mut services = cx.remove_global::<Self>();
+        let result = services
+            .store
+            .as_mut()
+            .map(|store| store.set_share_local_with_spotify(share));
+        if result.as_ref().is_some_and(|result| result.is_ok()) {
+            services.preferences.share_local_with_spotify = share;
+            services.publish_spotify(cx);
+        }
+        cx.set_global(services);
+        result
+    }
+
     pub(super) fn set_share_with_spotify(share: bool, cx: &mut App) -> Option<anyhow::Result<()>> {
         let mut services = cx.remove_global::<Self>();
         let result = services
