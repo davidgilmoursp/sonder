@@ -461,11 +461,23 @@ pub enum BackendCommand {
         query: crate::lyrics::Query,
         respond: Reply<crate::lyrics::Lyrics>,
     },
-    /// Who made a song, found by its ISRC. Only sent when the credits open.
+    /// Who made a song: Spotify's own list by track id, else MusicBrainz by
+    /// ISRC. Only sent when the credits open.
     LoadCredits {
-        isrc: String,
+        track_id: Option<String>,
+        isrc: Option<String>,
         respond: Reply<crate::credits::Credits>,
     },
+    /// Tempo, key and energy of these songs (by Spotify id), for the X-ray
+    /// columns. Answered from what was saved, asking Spotify for the rest.
+    LoadAudioFeatures {
+        track_ids: Vec<String>,
+        respond: Reply<std::collections::HashMap<String, crate::xray::AudioFeatures>>,
+    },
+    /// What is playing, for Spotify to know: it is what makes the account's
+    /// listening visible to Discord and to Spotify's own apps. `None` says
+    /// playback ended.
+    ReportPlayback(Option<crate::connect_presence::Report>),
     StartRadio {
         request_id: u64,
         seed: Track,
@@ -968,6 +980,11 @@ fn send_command(
     {
         return true;
     }
+    // Playback reports go to Spotify, not to a page, so tests never see them.
+    #[cfg(test)]
+    if matches!(&command, BackendCommand::ReportPlayback(_)) {
+        return true;
+    }
     match command {
         BackendCommand::SetVolume(volume) => volume_sender.send(volume).is_ok(),
         command => commands.try_send(command).is_ok(),
@@ -1339,6 +1356,9 @@ struct Worker {
     pending_playlist_cursor: Option<Option<(Playlist, u32)>>,
     playlist_prefetch: Option<tokio::task::JoinHandle<Result<crate::model::PlaylistTrackPage>>>,
     session: SessionTasks,
+    /// Registers the playback session with Spotify as a device, once a song
+    /// plays, so Spotify can say what the account is listening to.
+    presence: Option<crate::connect_presence::ConnectPresence>,
 }
 
 impl Drop for Worker {
@@ -1351,6 +1371,37 @@ impl Worker {
     /// The Spotify session behind playback, for reads only it can make.
     fn playback_session(&self) -> Option<librespot::core::session::Session> {
         self.connection.player.as_ref()?.session().cloned()
+    }
+
+    /// Tells Spotify what is playing. The device is registered the first time
+    /// something plays, and again if the session was replaced.
+    fn report_playback(&mut self, report: Option<crate::connect_presence::Report>) {
+        let Some(session) = self
+            .playback_session()
+            .filter(|session| !session.is_invalid())
+        else {
+            self.presence = None;
+            return;
+        };
+        if !self
+            .presence
+            .as_ref()
+            .is_some_and(|presence| presence.is_for(&session))
+        {
+            if report.is_none() {
+                return;
+            }
+            match crate::connect_presence::ConnectPresence::start(session) {
+                Ok(presence) => self.presence = Some(presence),
+                Err(error) => {
+                    log::warn!("connect state: {error:#}");
+                    return;
+                }
+            }
+        }
+        if let Some(presence) = &self.presence {
+            presence.report(report);
+        }
     }
 
     fn new(startup: Startup, events: EventSender) -> Self {
@@ -1380,6 +1431,7 @@ impl Worker {
             pending_playlist_cursor: None,
             playlist_prefetch: None,
             session: SessionTasks::default(),
+            presence: None,
         }
     }
 
@@ -1609,8 +1661,49 @@ impl Worker {
                 });
                 Ok(())
             }
-            BackendCommand::LoadCredits { isrc, mut respond } => {
+            BackendCommand::LoadAudioFeatures {
+                track_ids,
+                mut respond,
+            } => {
                 let store = self.store.clone();
+                let session = self.playback_session();
+                // Leaving the page drops the receiver, which ends the request.
+                tokio::spawn(async move {
+                    tokio::select! {
+                        biased;
+                        () = respond.closed() => {}
+                        result = run_with_timeout(
+                            60,
+                            "song details",
+                            audio_features(&store, session, track_ids),
+                        ) => {
+                            let _ = respond.send(result);
+                        }
+                    }
+                });
+                Ok(())
+            }
+            BackendCommand::ReportPlayback(report) => {
+                self.report_playback(report);
+                Ok(())
+            }
+            BackendCommand::LoadCredits {
+                track_id,
+                isrc,
+                mut respond,
+            } => {
+                let store = self.store.clone();
+                let session = self.playback_session();
+                // Spotify's list is only asked for with a session, and is kept
+                // apart from MusicBrainz's, so an answer from the fallback made
+                // while offline is not kept as if it were Spotify's.
+                let key = match (&session, &track_id) {
+                    (Some(_), Some(id)) => format!("credits:spotify:{id}"),
+                    _ => format!(
+                        "credits:{}",
+                        isrc.as_deref().unwrap_or_default().trim().to_uppercase()
+                    ),
+                };
                 // Closing the dialog drops the receiver, which ends the request.
                 tokio::spawn(async move {
                     tokio::select! {
@@ -1618,9 +1711,13 @@ impl Worker {
                         () = respond.closed() => {}
                         result = run_with_timeout(30, "credits", saved_or_fetch(
                             &store,
-                            format!("credits:{}", isrc.trim().to_uppercase()),
+                            key,
                             CREDITS_CACHE_SECONDS,
-                            crate::credits::fetch(&isrc),
+                            crate::credits::fetch_best(
+                                session.as_ref(),
+                                track_id.as_deref(),
+                                isrc.as_deref(),
+                            ),
                         )) => {
                             let _ = respond.send(result);
                         }
@@ -4320,6 +4417,44 @@ fn deliver_search(
 async fn saved_json<T: serde::de::DeserializeOwned>(store: &BlockingStore, key: &str) -> Option<T> {
     let (_, json) = store.cached_json(key.to_owned()).await.ok().flatten()?;
     serde_json::from_str(&json).ok()
+}
+
+/// Song details never change, so what was saved is used as it is, and only the
+/// songs not seen before are asked about.
+async fn audio_features(
+    store: &BlockingStore,
+    session: Option<librespot::core::session::Session>,
+    track_ids: Vec<String>,
+) -> Result<std::collections::HashMap<String, crate::xray::AudioFeatures>> {
+    let mut found = std::collections::HashMap::new();
+    let mut missing = Vec::new();
+    for id in track_ids {
+        let saved = store
+            .cached_json(format!("features:{id}"))
+            .await
+            .ok()
+            .flatten()
+            .and_then(|(_, json)| serde_json::from_str::<crate::xray::AudioFeatures>(&json).ok());
+        match saved {
+            Some(features) => {
+                found.insert(id, features);
+            }
+            None => missing.push(id),
+        }
+    }
+    if !missing.is_empty() {
+        let session = session.ok_or(crate::made_for_you::PlaybackNotConnected)?;
+        let fetched = crate::xray::fetch(&session, &missing).await?;
+        for (id, features) in &fetched {
+            if let Ok(json) = serde_json::to_string(features)
+                && let Err(error) = store.set_cached_json(format!("features:{id}"), json).await
+            {
+                log::debug!("song details: could not save: {error:#}");
+            }
+        }
+        found.extend(fetched);
+    }
+    Ok(found)
 }
 
 async fn saved_or_fetch<T>(

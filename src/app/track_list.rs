@@ -30,6 +30,10 @@ pub(super) struct TrackList {
     /// Where the album column would be, plays are counted instead.
     plays_column: bool,
     plays: model::TrackPlays,
+    /// Where the album column would be, the song's tempo, key and energy are
+    /// shown instead, once the listener has asked to X-ray the playlist.
+    xray_column: bool,
+    features: crate::xray::TrackFeatures,
     /// Songs Spotify found by their lyrics.
     lyric_matches: Arc<std::collections::HashSet<String>>,
     playlist_context: Option<(model::Playlist, Option<u32>)>,
@@ -69,6 +73,8 @@ impl TrackList {
             hide_header: false,
             plays_column: false,
             plays: Arc::default(),
+            xray_column: false,
+            features: Arc::default(),
             lyric_matches: Arc::default(),
             playlist_context: None,
             scroll: gpui_kit::UniformListScrollHandle::new(),
@@ -114,6 +120,26 @@ impl TrackList {
     pub(super) fn set_plays(&mut self, plays: model::TrackPlays, cx: &mut Context<Self>) {
         if !Arc::ptr_eq(&self.plays, &plays) {
             self.plays = plays;
+            cx.notify();
+        }
+    }
+
+    /// Turns the X-ray columns on or off.
+    pub(super) fn set_xray(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.xray_column != on {
+            self.xray_column = on;
+            cx.notify();
+        }
+    }
+
+    /// The song details to show, by song id; songs not in it stay blank.
+    pub(super) fn set_features(
+        &mut self,
+        features: crate::xray::TrackFeatures,
+        cx: &mut Context<Self>,
+    ) {
+        if !Arc::ptr_eq(&self.features, &features) {
+            self.features = features;
             cx.notify();
         }
     }
@@ -227,8 +253,13 @@ impl TrackList {
         if self.hide_header {
             return div().into_any_element();
         }
-        track_row::track_list_header(palette, self.is_compact(window), self.plays_column)
-            .into_any_element()
+        track_row::track_list_header(
+            palette,
+            self.is_compact(window),
+            self.plays_column,
+            self.xray_column,
+        )
+        .into_any_element()
     }
 
     pub(super) fn clear(&mut self, cx: &mut Context<Self>) {
@@ -368,6 +399,10 @@ impl TrackList {
             .plays(
                 self.plays_column
                     .then(|| self.plays.get(&plays_key).copied()),
+            )
+            .xray(
+                self.xray_column
+                    .then(|| self.features.get(&plays_key).copied()),
             )
             .when(can_navigate, |row| {
                 let source_id = source_id.clone();

@@ -2,6 +2,7 @@ mod app;
 mod artist_listeners;
 mod audio_output;
 pub mod backend;
+mod connect_presence;
 mod credential_worker;
 mod credits;
 #[cfg(target_os = "windows")]
@@ -30,6 +31,7 @@ pub mod spotify;
 pub mod storage;
 mod trash;
 pub(crate) mod voice;
+mod xray;
 
 #[doc(hidden)]
 pub use voice::run_worker_if_requested as run_voice_worker_if_requested;

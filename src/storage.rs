@@ -145,6 +145,9 @@ pub struct AppPreferences {
     pub volume_percent: u8,
     /// Evens out loudness between songs. Off unless the listener turns it on.
     pub normalise_volume: bool,
+    /// Tells Spotify what plays here, which is what lets Discord's Spotify
+    /// connection and Spotify's own apps see it. On unless turned off.
+    pub share_with_spotify: bool,
     /// Closing the window keeps Sonder running from the tray (Windows).
     pub keep_in_tray: bool,
     /// Album and playlist pages wash their top in the cover's colour.
@@ -216,6 +219,7 @@ impl Default for AppPreferences {
             repeat: crate::model::Repeat::Off,
             volume_percent: 72,
             normalise_volume: false,
+            share_with_spotify: true,
             keep_in_tray: false,
             cover_gradient: true,
             striped_rows: true,
@@ -466,6 +470,7 @@ impl Store {
             .and_then(|value| value.parse::<u8>().ok())
             .map_or(72, |percent| percent.min(100));
         let normalise_volume = self.preference("normalise_volume")?.as_deref() == Some("true");
+        let share_with_spotify = self.preference("share_with_spotify")?.as_deref() != Some("false");
         let keep_in_tray = self.preference("keep_in_tray")?.as_deref() == Some("true");
         let cover_gradient = self.preference("cover_gradient")?.as_deref() != Some("false");
         let striped_rows = self.preference("striped_rows")?.as_deref() != Some("false");
@@ -517,6 +522,7 @@ impl Store {
             repeat,
             volume_percent,
             normalise_volume,
+            share_with_spotify,
             keep_in_tray,
             cover_gradient,
             striped_rows,
@@ -691,6 +697,10 @@ impl Store {
 
     pub fn set_normalise_volume(&mut self, normalise: bool) -> Result<()> {
         self.set_preference("normalise_volume", if normalise { "true" } else { "false" })
+    }
+
+    pub fn set_share_with_spotify(&mut self, share: bool) -> Result<()> {
+        self.set_preference("share_with_spotify", if share { "true" } else { "false" })
     }
 
     pub fn set_keep_in_tray(&mut self, keep: bool) -> Result<()> {
@@ -1749,6 +1759,7 @@ mod tests {
         };
         store.set_equalizer(eq).unwrap();
         store.set_normalise_volume(true).unwrap();
+        store.set_share_with_spotify(false).unwrap();
         store.set_keep_in_tray(true).unwrap();
         store.set_cover_gradient(false).unwrap();
         store.set_striped_rows(false).unwrap();
@@ -1771,6 +1782,7 @@ mod tests {
                 repeat: crate::model::Repeat::One,
                 volume_percent: 35,
                 normalise_volume: true,
+                share_with_spotify: false,
                 keep_in_tray: true,
                 cover_gradient: false,
                 striped_rows: false,

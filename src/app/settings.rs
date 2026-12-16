@@ -11,6 +11,7 @@ pub(super) enum SettingsEvent {
     SetZoom(UiZoom),
     SetAutoplay(bool),
     SetNormaliseVolume(bool),
+    SetShareWithSpotify(bool),
     SetKeepInTray(bool),
     SetCoverGradient(bool),
     SetStripedRows(bool),
@@ -73,6 +74,7 @@ pub(super) struct Settings {
     /// ring, which also shows after a click.
     autoplay_focus: FocusHandle,
     normalise_focus: FocusHandle,
+    spotify_share_focus: FocusHandle,
     tray_focus: FocusHandle,
     gradient_focus: FocusHandle,
     stripes_focus: FocusHandle,
@@ -194,6 +196,7 @@ impl Settings {
             scroll: gpui_kit::ScrollHandle::new(),
             autoplay_focus: cx.focus_handle(),
             normalise_focus: cx.focus_handle(),
+            spotify_share_focus: cx.focus_handle(),
             tray_focus: cx.focus_handle(),
             gradient_focus: cx.focus_handle(),
             stripes_focus: cx.focus_handle(),
@@ -1841,15 +1844,22 @@ impl Settings {
         cx: &mut Context<Self>,
     ) -> Div {
         let enabled = services::AppServices::discord_config(cx).enabled;
+        let share_with_spotify = services::AppServices::preferences(cx).share_with_spotify;
         div().mt_12()
             .child(Self::settings_section_header(palette, "Discord", "Optionally show what you're listening to on your Discord profile."))
             .child(div().mt_4().rounded_2xl().border_1().border_color(rgb(palette.border))
                 .bg(rgb(palette.surface_raised)).p_5()
-                .child(Self::playback_setting_row(palette, "Share listening activity", "Requires Discord desktop. Activity clears while paused or signed out.",
+                .child(Self::playback_setting_row(palette, "Show Sonder on Spotify",
+                    "Tells Spotify what you play here, so Discord's Spotify connection and your other Spotify apps can see it. Starting a song here pauses Spotify on your other devices.",
+                    components::focus_ring_around(palette, &self.spotify_share_focus, window, cx,
+                        Switch::new("settings-share-with-spotify")
+                            .cursor_pointer().focus_ring(false).checked(share_with_spotify)
+                            .on_click(cx.listener(|_, share: &bool, _, cx| cx.emit(SettingsEvent::SetShareWithSpotify(*share)))))))
+                .child(div().mt_5().pt_5().border_t_1().border_color(rgb(palette.border)).child(Self::playback_setting_row(palette, "Share listening activity", "Requires Discord desktop. Activity clears while paused or signed out.",
                     components::focus_ring_around(palette, &self.discord_focus, window, cx,
                         Switch::new("settings-discord-enabled")
 .cursor_pointer().focus_ring(false).checked(enabled)
-                            .on_click(cx.listener(|this, enabled: &bool, _, cx| this.save_discord(*enabled, cx))))))
+                            .on_click(cx.listener(|this, enabled: &bool, _, cx| this.save_discord(*enabled, cx)))))))
                 .child(div().mt_5().pt_5().border_t_1().border_color(rgb(palette.border))
                     .child(div().text_xs().text_color(rgb(palette.text)).child("Discord Application ID"))
                     .child(div().mt_2().flex().gap_3()

@@ -256,6 +256,9 @@ struct AlbumSnapshot {
     loaded_at: SystemTime,
 }
 
+/// Songs asked about in one X-ray request.
+const XRAY_REQUEST: usize = 200;
+
 /// The tracks of one Spotify playlist.
 pub(super) struct PlaylistPage {
     viewport_request: Option<gpui_kit::Task<()>>,
@@ -277,6 +280,13 @@ pub(super) struct PlaylistPage {
     track_list: Entity<TrackList>,
     /// The page's scroll position: the header and songs scroll together.
     rows: track_list::PageRows,
+    /// The listener asked for tempo, key and energy beside each song.
+    xray: bool,
+    features: crate::xray::TrackFeatures,
+    /// Songs already asked about, so each is asked once.
+    xray_asked: HashSet<String>,
+    xray_request: Option<gpui_kit::Task<()>>,
+    xray_failed: bool,
     _list_subscription: Subscription,
     _list_observer: Subscription,
 }
@@ -303,6 +313,11 @@ impl PlaylistPage {
             library: services::AppServices::library(cx),
             player: services::AppServices::player(cx),
             image_cache: services::AppServices::image_cache(cx),
+            xray: false,
+            features: Arc::default(),
+            xray_asked: HashSet::new(),
+            xray_request: None,
+            xray_failed: false,
             rows: track_list::PageRows::new(cx, |page: &mut Self, cx| {
                 // Fetch the songs this part of the playlist has not loaded.
                 let songs = page.rows.songs_shown();
@@ -342,6 +357,96 @@ impl PlaylistPage {
         }
     }
 
+    /// X-ray is asked for one playlist at a time, so another playlist starts plain.
+    fn reset_xray(&mut self, cx: &mut Context<Self>) {
+        self.xray = false;
+        self.xray_failed = false;
+        self.xray_request = None;
+        self.xray_asked.clear();
+        self.features = Arc::default();
+        self.track_list.update(cx, |list, cx| {
+            list.set_xray(false, cx);
+            list.set_features(Arc::default(), cx);
+        });
+    }
+
+    fn set_xray(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.xray = on;
+        self.xray_failed = false;
+        self.track_list.update(cx, |list, cx| list.set_xray(on, cx));
+        if on {
+            self.request_xray(cx);
+        }
+        cx.notify();
+    }
+
+    /// Asks Spotify for the tempo, key and energy of the loaded songs not yet
+    /// asked about, a batch at a time. More are asked for as more load.
+    fn request_xray(&mut self, cx: &mut Context<Self>) {
+        if !self.xray || self.xray_request.is_some() {
+            return;
+        }
+        let Some(source_id) = self
+            .selected
+            .as_ref()
+            .map(|playlist| playlist.source_id.clone())
+        else {
+            return;
+        };
+        let ids: Vec<String> = self
+            .tracks
+            .borrow()
+            .tracks()
+            .filter(|track| !track.is_local() && !self.xray_asked.contains(&track.source_id))
+            .map(|track| track.source_id.clone())
+            .take(XRAY_REQUEST)
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        self.xray_asked.extend(ids.iter().cloned());
+        let asked = ids.clone();
+        let reply = request(&self.backend, move |respond| {
+            BackendCommand::LoadAudioFeatures {
+                track_ids: ids,
+                respond,
+            }
+        });
+        self.xray_request = Some(cx.spawn(async move |this, cx| {
+            let result = reply.await;
+            let _ = this.update(cx, |page, cx| {
+                page.xray_request = None;
+                if page
+                    .selected
+                    .as_ref()
+                    .is_none_or(|playlist| playlist.source_id != source_id)
+                {
+                    return;
+                }
+                match result {
+                    Ok(found) => {
+                        let mut all = (*page.features).clone();
+                        all.extend(found);
+                        page.features = Arc::new(all);
+                        let features = page.features.clone();
+                        page.track_list
+                            .update(cx, |list, cx| list.set_features(features, cx));
+                        // The songs that arrived while this was answering.
+                        page.request_xray(cx);
+                    }
+                    Err(error) => {
+                        log::debug!("x-ray: {error:#}");
+                        for id in &asked {
+                            page.xray_asked.remove(id);
+                        }
+                        page.xray_failed = true;
+                    }
+                }
+                cx.notify();
+            });
+        }));
+    }
+
     pub(super) fn open(&mut self, playlist: model::Playlist, cx: &mut Context<Self>) {
         if self
             .selected
@@ -352,6 +457,7 @@ impl PlaylistPage {
         {
             return;
         }
+        self.reset_xray(cx);
         self.viewport_request = None;
         self.request_offset = None;
         self.visible_range = 0..0;
@@ -517,6 +623,7 @@ impl PlaylistPage {
                         }
                         page.tracks.borrow_mut().insert(offset, result);
                         page.error = None;
+                        page.request_xray(cx);
                         cx.emit(PageEvent::Loaded);
                     }
                     Err(error) => {
@@ -554,6 +661,7 @@ impl PlaylistPage {
     }
 
     pub(super) fn clear(&mut self, cx: &mut Context<Self>) {
+        self.reset_xray(cx);
         self.viewport_request = None;
         self.request_offset = None;
         self.play_on_load = false;
@@ -2264,6 +2372,7 @@ impl PlaylistPage {
         let artwork_url = self.artwork_url();
         let palette = appearance::Appearance::palette(cx);
         let playback_tracks = self.tracks.clone();
+        let xray = self.xray;
         page_header()
             .child(detail_cover(
                 palette,
@@ -2324,7 +2433,30 @@ impl PlaylistPage {
                                         cx.notify();
                                     },
                                 )),
-                            ),
+                            )
+                            .child(
+                                components::icon_pill(
+                                    palette,
+                                    "playlist-xray",
+                                    CadenceIcon::Sparkle,
+                                    "X-ray",
+                                    xray,
+                                )
+                                .test_support()
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.set_xray(!this.xray, cx);
+                                    },
+                                )),
+                            )
+                            .when(self.xray_failed, |row| {
+                                row.child(
+                                    div()
+                                        .text_size(tokens::CAPTION_TEXT)
+                                        .text_color(rgb(palette.text_muted))
+                                        .child("Spotify would not share song details. Try again."),
+                                )
+                            }),
                     ),
             )
     }

@@ -21,6 +21,8 @@ pub(super) struct AppServices {
     media_controls: Option<media_controls::SystemMediaControls>,
     discord_config: crate::discord::Config,
     discord: Option<crate::discord::Presence>,
+    /// Decides when Spotify is told what is playing.
+    spotify_report: crate::connect_presence::Reporter,
     lastfm_config: crate::lastfm::Config,
     lastfm: Option<crate::lastfm::Scrobbler>,
     /// The window currently showing these services, if one is open.
@@ -91,6 +93,7 @@ impl AppServices {
             media_controls: None,
             discord_config: crate::discord::Config::default(),
             discord: None,
+            spotify_report: crate::connect_presence::Reporter::default(),
             lastfm_config: crate::lastfm::Config::default(),
             lastfm: None,
             root: None,
@@ -160,6 +163,7 @@ impl AppServices {
                 controls.sync(player.read(cx));
             }
             services.publish_discord(cx);
+            services.publish_spotify(cx);
             services.publish_lastfm(cx);
             cx.set_global(services);
         })
@@ -182,6 +186,7 @@ impl AppServices {
         cx.observe(&session, |_, cx| {
             let mut services = cx.remove_global::<Self>();
             services.publish_discord(cx);
+            services.publish_spotify(cx);
             services.publish_lastfm(cx);
             cx.set_global(services);
             windows::sync_windows(cx);
@@ -222,6 +227,7 @@ impl AppServices {
             media_controls,
             discord_config,
             discord,
+            spotify_report: crate::connect_presence::Reporter::default(),
             lastfm_config,
             lastfm,
             root: None,
@@ -382,6 +388,31 @@ impl AppServices {
                 player.playing() && self.session.read(cx).is_ready(),
                 player.position_ms(cx.background_executor().now()),
             );
+        }
+    }
+
+    /// Tells Spotify what is playing, so the account's listening shows up in
+    /// Discord and in Spotify's own apps.
+    fn publish_spotify(&mut self, cx: &App) {
+        let Some(backend) = self.backend.as_ref() else {
+            return;
+        };
+        let player = self.player.read(cx);
+        let now = cx.background_executor().now();
+        let playing = player.playing() && self.session.read(cx).is_ready();
+        // Switched off, nothing is playing as far as Spotify is concerned.
+        let track = player
+            .now_playing()
+            .filter(|_| self.preferences.share_with_spotify);
+        if let Some(report) = self.spotify_report.next(
+            track,
+            playing,
+            player.position_ms(now),
+            std::time::Instant::now(),
+        ) {
+            backend
+                .handle()
+                .send(crate::backend::BackendCommand::ReportPlayback(report));
         }
     }
 
@@ -664,6 +695,22 @@ impl AppServices {
             .store
             .as_mut()
             .map(|store| store.set_autoplay(autoplay))
+    }
+
+    /// Whether Spotify is told what plays here. Turning it off marks the
+    /// device idle at once.
+    pub(super) fn set_share_with_spotify(share: bool, cx: &mut App) -> Option<anyhow::Result<()>> {
+        let mut services = cx.remove_global::<Self>();
+        let result = services
+            .store
+            .as_mut()
+            .map(|store| store.set_share_with_spotify(share));
+        if result.as_ref().is_some_and(|result| result.is_ok()) {
+            services.preferences.share_with_spotify = share;
+            services.publish_spotify(cx);
+        }
+        cx.set_global(services);
+        result
     }
 
     pub(super) fn set_normalise_volume(

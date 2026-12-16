@@ -195,6 +195,16 @@ impl Workspace {
                     }
                     cx.notify();
                 }
+                settings::SettingsEvent::SetShareWithSpotify(share) => {
+                    let result = services::AppServices::set_share_with_spotify(*share, cx);
+                    let result = services::require_settings_storage(result);
+                    if let Some(error) =
+                        services::preference_save_error("sharing with Spotify", result)
+                    {
+                        this.last_error = Some(error);
+                    }
+                    cx.notify();
+                }
                 settings::SettingsEvent::SetNormaliseVolume(normalise) => {
                     let result = services::AppServices::set_normalise_volume(*normalise, cx);
                     let result = services::require_settings_storage(result);

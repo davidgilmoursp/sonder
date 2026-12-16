@@ -34,6 +34,7 @@ enum Scene {
     ReadmeGlaiveDocked,
     PlaylistsLoading,
     PlaylistTracks,
+    PlaylistXray,
     PlaylistHover,
     PlaylistCollapsed,
     UpdateAvailable,
@@ -135,6 +136,7 @@ fn scenes() -> Vec<(&'static str, Scene)> {
         ("artist-account-menu", Scene::ArtistMenu),
         ("playlists-loading", Scene::PlaylistsLoading),
         ("playlist-tracks", Scene::PlaylistTracks),
+        ("playlist-xray", Scene::PlaylistXray),
         ("sidebar-playlist-hover", Scene::PlaylistHover),
         ("sidebar-collapsed", Scene::PlaylistCollapsed),
         ("update-available", Scene::UpdateAvailable),
@@ -406,7 +408,7 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
                     workspace.library.update(cx, |library, cx| library.clear(cx));
                     workspace.navigate(Route::Playlists, cx);
                 }
-                Scene::PlaylistDenied | Scene::PlaylistTracks | Scene::PlaylistHover | Scene::PlaylistZoomSmall | Scene::PlaylistZoomLarge | Scene::PlaylistCollapsed | Scene::PlaylistTooltip | Scene::PlaylistTail | Scene::PinnedPlaylist => {
+                Scene::PlaylistDenied | Scene::PlaylistTracks | Scene::PlaylistXray | Scene::PlaylistHover | Scene::PlaylistZoomSmall | Scene::PlaylistZoomLarge | Scene::PlaylistCollapsed | Scene::PlaylistTooltip | Scene::PlaylistTail | Scene::PinnedPlaylist => {
                     let artwork_url = "https://fixtures.invalid/sidebar-cover.png";
                     let cover = image::RgbaImage::from_fn(64, 64, |x, y| image::Rgba([45 + (x*2) as u8, 50 + (y*2) as u8, 160, 255]));
                     services::AppServices::image_cache(cx).update(cx, |cache, _| cache.seed_artist_fixture(artwork_url, Arc::new(gpui_kit::RenderImage::new([image::Frame::new(cover)]))));
@@ -1161,6 +1163,40 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
                 window.hover(("spotify-track", 1usize), cx)
             })
             .unwrap();
+            settle(&mut cx, handle.into());
+        }
+        Scene::PlaylistXray => {
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.click("playlist-xray", cx)
+            })
+            .unwrap();
+            let BackendCommand::LoadAudioFeatures { track_ids, respond } =
+                backend.commands.try_recv().expect("song details request")
+            else {
+                panic!("expected a song details request")
+            };
+            let keys = [(9, 0), (4, 1), (0, 1), (7, 0), (2, 1)];
+            respond
+                .send(Ok(track_ids
+                    .iter()
+                    .enumerate()
+                    .map(|(index, id)| {
+                        let (key, mode) = keys[index % keys.len()];
+                        (
+                            id.clone(),
+                            crate::xray::AudioFeatures {
+                                tempo: 96. + (index as f32 * 7.3) % 50.,
+                                key,
+                                mode,
+                                energy: 0.25 + (index as f32 * 0.17) % 0.7,
+                                loudness: -8.,
+                                danceability: 0.6,
+                                valence: 0.5,
+                            },
+                        )
+                    })
+                    .collect()))
+                .unwrap();
             settle(&mut cx, handle.into());
         }
         Scene::PlaylistTail => {

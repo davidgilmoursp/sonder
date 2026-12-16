@@ -24,6 +24,7 @@ pub(super) fn track_list_header(
     palette: CadencePalette,
     compact: bool,
     plays: bool,
+    xray: bool,
 ) -> impl IntoElement {
     div()
         .id("track-list-header")
@@ -45,12 +46,19 @@ pub(super) fn track_list_header(
         )
         .child(div().flex_1().min_w_0().pr(COLUMN_GUTTER).child("Title"))
         .when(!compact, |header| {
-            header.child(
+            header.child(if xray {
+                xray_cells(
+                    div().flex_1().min_w_0().overflow_hidden(),
+                    "BPM".into_any_element(),
+                    "Key".into_any_element(),
+                    "Energy".into_any_element(),
+                )
+            } else {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(if plays { "" } else { "Album" }),
-            )
+                    .child(if plays { "" } else { "Album" })
+            })
         })
         .child(div().w(LIKE_COLUMN_WIDTH).flex_none())
         .child(
@@ -63,6 +71,85 @@ pub(super) fn track_list_header(
                 .pr_2()
                 .child("Time"),
         )
+}
+
+const XRAY_BPM_WIDTH: Rems = Rems(4.);
+const XRAY_KEY_WIDTH: Rems = Rems(8.);
+const XRAY_ENERGY_WIDTH: Rems = Rems(6.);
+
+/// The three X-ray columns, in the space the album column has. The header and
+/// the rows both lay them out here, so they cannot drift apart.
+fn xray_cells<E: ParentElement + Styled>(
+    frame: E,
+    bpm: AnyElement,
+    key: AnyElement,
+    energy: AnyElement,
+) -> E {
+    frame
+        .flex()
+        .items_center()
+        .child(div().w(XRAY_BPM_WIDTH).flex_none().child(bpm))
+        .child(div().w(XRAY_KEY_WIDTH).flex_none().child(key))
+        .child(div().w(XRAY_ENERGY_WIDTH).flex_none().child(energy))
+}
+
+/// One song's X-ray cells: tempo, key and an energy bar. Empty until Spotify
+/// has answered for the song.
+fn xray_row(
+    palette: CadencePalette,
+    index: usize,
+    features: Option<crate::xray::AudioFeatures>,
+) -> AnyElement {
+    let frame = div()
+        .id(("track-xray", index))
+        .test_support()
+        .flex_1()
+        .min_w_0()
+        .overflow_hidden()
+        .text_size(tokens::BODY_TEXT)
+        .text_color(rgb(palette.text_muted));
+    let Some(features) = features else {
+        return frame.into_any_element();
+    };
+    let key = features.key_name().map_or_else(
+        || div().into_any_element(),
+        |name| {
+            div()
+                .flex()
+                .items_baseline()
+                .gap_2()
+                .child(div().text_color(rgb(palette.text)).child(name))
+                .children(
+                    features
+                        .camelot()
+                        .map(|code| div().text_size(tokens::CAPTION_TEXT).child(code)),
+                )
+                .into_any_element()
+        },
+    );
+    let bar = div()
+        .w(Rems(4.))
+        .h(Rems(0.375))
+        .rounded_full()
+        .bg(rgb(palette.control))
+        .child(
+            div()
+                .h_full()
+                .rounded_full()
+                .w(relative(features.energy.clamp(0., 1.)))
+                .bg(rgb(palette.text_muted)),
+        )
+        .into_any_element();
+    xray_cells(
+        frame,
+        div()
+            .text_color(rgb(palette.text))
+            .child(features.bpm().to_string())
+            .into_any_element(),
+        key,
+        bar,
+    )
+    .into_any_element()
 }
 
 /// A bar standing where one line of text will be. It reserves the line with
@@ -236,6 +323,9 @@ pub(super) struct TrackRow {
     /// The plays shown where the album would be: `Some` turns the column on,
     /// and holds nothing until Spotify has said.
     plays: Option<Option<u64>>,
+    /// The X-ray cells shown where the album would be: `Some` turns them on,
+    /// and holds nothing until Spotify has said.
+    xray: Option<Option<crate::xray::AudioFeatures>>,
     /// Spotify found this song by its words, not its title or artist.
     lyrics: bool,
     current: bool,
@@ -274,6 +364,7 @@ impl TrackRow {
             dense: false,
             hide_artwork: false,
             plays: None,
+            xray: None,
             lyrics: false,
             current: false,
             playing: false,
@@ -313,6 +404,11 @@ impl TrackRow {
 
     pub(super) fn plays(mut self, plays: Option<Option<u64>>) -> Self {
         self.plays = plays;
+        self
+    }
+
+    pub(super) fn xray(mut self, xray: Option<Option<crate::xray::AudioFeatures>>) -> Self {
+        self.xray = xray;
         self
     }
 
@@ -517,7 +613,9 @@ impl RenderOnce for TrackRow {
             .album_ref
             .as_ref()
             .filter(|album| album.source_id.is_some());
-        let album_label = if let Some(plays) = self.plays {
+        let album_label = if let Some(features) = self.xray {
+            xray_row(palette, index, features)
+        } else if let Some(plays) = self.plays {
             ellipsized_line()
                 .id(("track-plays", index))
                 .test_support()

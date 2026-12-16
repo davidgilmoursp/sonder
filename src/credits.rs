@@ -1,12 +1,15 @@
 //! Who made a song: writers, producers, engineers and players.
 //!
-//! Spotify's Web API does not share credits, so they come from MusicBrainz,
-//! which volunteers fill in. A song is found by its ISRC (the code Spotify
-//! already gives every track), and its recording and work relationships are
-//! read. Coverage is patchy for newer or smaller releases, so an empty answer is
-//! normal and the app says so. MusicBrainz allows about one request a second.
+//! Spotify's Web API does not share credits, but the playback session can ask
+//! for the same list the Spotify app shows under "Show credits". That is tried
+//! first. When it is unavailable or empty, they come from MusicBrainz, which
+//! volunteers fill in: a song is found by its ISRC (the code Spotify already
+//! gives every track), and its recording and work relationships are read.
+//! Coverage there is patchy for newer or smaller releases, so an empty answer
+//! is normal and the app says so. MusicBrainz allows about one request a second.
 use crate::musicbrainz::{API, SPACING, client, get};
 use anyhow::{Context, Result};
+use librespot::core::session::Session;
 use serde::{Deserialize, Serialize};
 
 /// A song's reissues often split the credits between them (one has the
@@ -136,6 +139,144 @@ pub async fn fetch(isrc: &str) -> Result<Credits> {
         credits.merge(parse(&recording));
     }
     Ok(credits)
+}
+
+/// A Spotify track id is 22 letters and digits. Anything else is never put
+/// into a request path.
+fn is_track_id(id: &str) -> bool {
+    id.len() == 22 && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
+}
+
+#[derive(Deserialize)]
+struct SpotifyCredits {
+    #[serde(default, rename = "roleCredits")]
+    roles: Vec<SpotifyRole>,
+    #[serde(default, rename = "extendedCredits")]
+    extended: Vec<SpotifyRole>,
+}
+
+#[derive(Deserialize)]
+struct SpotifyRole {
+    #[serde(default, rename = "roleTitle")]
+    title: String,
+    #[serde(default)]
+    artists: Vec<SpotifyPerson>,
+}
+
+#[derive(Deserialize)]
+struct SpotifyPerson {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    subroles: Vec<String>,
+}
+
+/// Spotify's name for a role, in this app's wording. Roles it has no wording
+/// for keep their own title, capitalised.
+fn role_label(title: &str) -> String {
+    let lower = title.trim().to_lowercase();
+    let lower = lower.trim_end_matches('s');
+    let known = [
+        ("written by", "Written by"),
+        ("writer", "Written by"),
+        ("composer", "Written by"),
+        ("songwriter", "Written by"),
+        ("lyricist", "Lyrics"),
+        ("lyrics", "Lyrics"),
+        ("arranged by", "Arranged by"),
+        ("arranger", "Arranged by"),
+        ("produced by", "Produced by"),
+        ("producer", "Produced by"),
+        ("mixing engineer", "Mixed by"),
+        ("mixed by", "Mixed by"),
+        ("mastering engineer", "Mastered by"),
+        ("mastered by", "Mastered by"),
+        ("recording engineer", "Recorded by"),
+        ("recorded by", "Recorded by"),
+        ("engineer", "Engineered by"),
+        ("vocal", "Vocals"),
+        ("performed by", "Performed by"),
+        ("performer", "Performed by"),
+        ("conductor", "Conducted by"),
+        ("orchestra", "Orchestra"),
+        ("programming", "Programming"),
+        ("remixer", "Remixed by"),
+    ];
+    if let Some((_, label)) = known.iter().find(|(name, _)| *name == lower) {
+        return (*label).to_owned();
+    }
+    let mut chars = title.trim().chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().collect::<String>() + chars.as_str())
+        .unwrap_or_default()
+}
+
+fn parse_spotify(bytes: &[u8]) -> Result<Credits> {
+    let answer: SpotifyCredits =
+        serde_json::from_slice(bytes).context("could not read Spotify's credits")?;
+    let mut credits = Credits::default();
+    for role in answer.roles.iter().chain(&answer.extended) {
+        let label = role_label(&role.title);
+        if label.is_empty() {
+            continue;
+        }
+        for person in &role.artists {
+            let detail: Vec<String> = person
+                .subroles
+                .iter()
+                .map(|subrole| subrole.trim().to_lowercase())
+                // Every performer is the main artist of something; it says nothing.
+                .filter(|subrole| !subrole.is_empty() && subrole != "main artist")
+                .collect();
+            credits.add(
+                &label,
+                person.name.trim(),
+                (!detail.is_empty()).then(|| detail.join(", ")),
+            );
+        }
+    }
+    credits.sort();
+    Ok(credits)
+}
+
+/// The credits Spotify's own app shows for a song, asked through the playback
+/// session. This is a private endpoint, so any failure here is expected to be
+/// possible and the caller falls back to MusicBrainz.
+async fn fetch_spotify(session: &Session, track_id: &str) -> Result<Credits> {
+    anyhow::ensure!(is_track_id(track_id), "not a Spotify track id");
+    crate::made_for_you::wait_until_ready(session).await?;
+    let bytes = session
+        .spclient()
+        .request_as_json(
+            &reqwest::Method::GET,
+            &format!("/track-credits-view/v0/experimental/{track_id}/credits"),
+            None,
+            None,
+        )
+        .await
+        .map_err(|error| anyhow::anyhow!("Spotify would not share credits: {error}"))?;
+    parse_spotify(&bytes)
+}
+
+/// Everyone credited on a song: Spotify's own list when the playback session
+/// can get it, otherwise MusicBrainz by ISRC.
+pub async fn fetch_best(
+    session: Option<&Session>,
+    track_id: Option<&str>,
+    isrc: Option<&str>,
+) -> Result<Credits> {
+    if let (Some(session), Some(track_id)) = (session, track_id) {
+        match fetch_spotify(session, track_id).await {
+            Ok(credits) if !credits.is_empty() => return Ok(credits),
+            Ok(_) => {}
+            Err(error) => log::debug!("credits: {error:#}"),
+        }
+    }
+    match isrc.map(str::trim).filter(|isrc| !isrc.is_empty()) {
+        Some(isrc) => fetch(isrc).await,
+        None => Ok(Credits::default()),
+    }
 }
 
 fn parse(recording: &Recording) -> Credits {
@@ -297,6 +438,81 @@ mod tests {
         assert_eq!(names(&credits, "Lyrics"), ["Thom Yorke"]);
         assert_eq!(credits.roles[1].label, "Lyrics");
         assert_eq!(credits.roles[2].label, "Produced by");
+    }
+
+    #[test]
+    #[ignore = "needs a signed-in Sonder on this machine and the network"]
+    fn probe_spotify_credits() {
+        let id =
+            std::env::var("SONDER_PROBE_TRACK").unwrap_or_else(|_| "4uLU6hMCjMI75M1A2tKUQC".into());
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let playback = crate::playback::BuiltIn::reconnect().await.unwrap();
+            let session = playback.session_for_probe();
+            crate::made_for_you::wait_until_ready(session)
+                .await
+                .unwrap();
+            let credits = fetch_spotify(session, &id).await;
+            println!("CREDITS: {credits:#?}");
+        });
+    }
+
+    #[test]
+    fn spotify_credits_are_read_in_the_apps_wording() {
+        let credits = parse_spotify(
+            br#"{"trackUri":"spotify:track:x","roleCredits":[
+                {"roleTitle":"Performed By","artists":[{"name":"Thom Yorke","subroles":["Guitar","Main Artist","Piano"]}]},
+                {"roleTitle":"Written By","artists":[{"name":"Thom Yorke","subroles":[]},{"name":" Albert Hammond ","subroles":[]}]},
+                {"roleTitle":"Produced By","artists":[{"name":"Sean Slade"}]}],
+              "extendedCredits":[
+                {"roleTitle":"Mixing Engineer","artists":[{"name":"Sean Slade"}]},
+                {"roleTitle":"Sample From","artists":[{"name":"Someone"}]}]}"#,
+        )
+        .unwrap();
+        let labels: Vec<_> = credits
+            .roles
+            .iter()
+            .map(|role| role.label.as_str())
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "Written by",
+                "Produced by",
+                "Mixed by",
+                "Performed by",
+                "Sample From"
+            ]
+        );
+        assert_eq!(
+            names(&credits, "Written by"),
+            ["Thom Yorke", "Albert Hammond"]
+        );
+        let played = credits
+            .roles
+            .iter()
+            .find(|role| role.label == "Performed by")
+            .unwrap();
+        assert_eq!(played.people[0].detail.as_deref(), Some("guitar, piano"));
+    }
+
+    #[test]
+    fn an_unexpected_spotify_answer_is_an_error_or_empty_never_a_panic() {
+        assert!(parse_spotify(b"not json").is_err());
+        assert!(parse_spotify(b"{}").unwrap().is_empty());
+        assert!(
+            parse_spotify(br#"{"roleCredits":[{"artists":[{"name":"X"}]}]}"#)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn only_real_track_ids_reach_the_request_path() {
+        assert!(is_track_id("4uLU6hMCjMI75M1A2tKUQC"));
+        assert!(!is_track_id("../../me"));
+        assert!(!is_track_id("4uLU6hMCjMI75M1A2tKUQ/"));
+        assert!(!is_track_id(""));
     }
 
     #[test]

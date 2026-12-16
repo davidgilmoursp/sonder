@@ -190,6 +190,7 @@ impl Toolbar {
                     }
                     _ => this.submit_search_from_field(cx),
                 },
+                InputEvent::Focus => this.reopen_suggestions(cx),
                 _ => {}
             },
         );
@@ -341,6 +342,16 @@ impl Toolbar {
             self.search_row = false;
             cx.notify();
         }
+    }
+
+    /// The field was entered again with words still in it: show what they
+    /// found before, as though they had just been typed.
+    fn reopen_suggestions(&mut self, cx: &mut Context<Self>) {
+        if self.suggestions_open() || self.suggestion_task.is_some() {
+            return;
+        }
+        let query = self.search_input.read(cx).value().to_string();
+        self.queue_suggestions(&query, cx);
     }
 
     fn queue_suggestions(&mut self, query: &str, cx: &mut Context<Self>) {
@@ -853,9 +864,7 @@ impl Toolbar {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let width = if self.route == Route::Artist {
-            Rems(if compact { 13. } else { 23. })
-        } else if compact {
+        let width = if compact {
             tokens::COMPACT_SEARCH_FIELD_WIDTH
         } else {
             tokens::SEARCH_FIELD_WIDTH
@@ -864,6 +873,14 @@ impl Toolbar {
             .id("search-field")
             .test_support()
             .relative()
+            // Clicking back into a field that never lost focus (the dropdown
+            // closed because the page was clicked) brings the dropdown back.
+            .on_mouse_down(
+                gpui_kit::MouseButton::Left,
+                cx.listener(|this, _: &gpui_kit::MouseDownEvent, _, cx| {
+                    this.reopen_suggestions(cx)
+                }),
+            )
             .capture_key_down(cx.listener(|this, event: &gpui_kit::KeyDownEvent, _, cx| {
                 // The Spotify row is one more entry after the library matches.
                 let entries =
@@ -913,7 +930,6 @@ impl Toolbar {
             )
             .child(
                 div()
-                    .when(self.route == Route::Artist && compact, |hint| hint.hidden())
                     .px_1p5()
                     .py_0p5()
                     .rounded_md()

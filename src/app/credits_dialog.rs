@@ -44,17 +44,20 @@ impl CreditsDialog {
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
-        let Some(isrc) = self
+        let isrc = self
             .track
             .isrc
             .clone()
-            .filter(|isrc| !isrc.trim().is_empty())
-        else {
+            .filter(|isrc| !isrc.trim().is_empty());
+        // A song from Local Files has no Spotify id to ask about.
+        let track_id = (!self.track.is_local()).then(|| self.track.source_id.clone());
+        if isrc.is_none() && track_id.is_none() {
             self.state = State::Ready(Credits::default());
             return;
-        };
+        }
         self.state = State::Loading;
         let reply = catalog::request(&self.backend, |respond| BackendCommand::LoadCredits {
+            track_id,
             isrc,
             respond,
         });

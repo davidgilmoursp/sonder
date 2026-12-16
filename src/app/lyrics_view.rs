@@ -776,7 +776,16 @@ impl LyricsPane {
                 gpui_kit::linear_color_stop(backdrop.opacity(0.94), 0.),
                 gpui_kit::linear_color_stop(backdrop.opacity(0.), 1.),
             ));
-            let edge = div().absolute().left_0().right_0().flex().flex_col();
+            // The band sits over the lines, so it must take the click itself:
+            // otherwise the line beneath the pill is clicked too, and the song
+            // seeks to it. The wheel still reaches the lyrics through it.
+            let edge = div()
+                .block_mouse_except_scroll()
+                .absolute()
+                .left_0()
+                .right_0()
+                .flex()
+                .flex_col();
             if top {
                 edge.top_0().child(pill).child(fade)
             } else {

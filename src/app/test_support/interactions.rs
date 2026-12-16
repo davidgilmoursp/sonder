@@ -387,6 +387,20 @@ fn cached_search_debounces_without_network_and_supports_keyboard_playback() {
 }
 
 #[test]
+fn clicking_back_into_the_field_brings_the_dropdown_back_for_what_was_typed() {
+    let mut fixture = cached_search_fixture();
+    fixture.update(|window, cx| window.input("Song", cx));
+    fixture.cx.advance_clock(Duration::from_millis(130));
+    fixture.wait_for(|window, _| window.try_find("cached-search-suggestions").is_some());
+    fixture.update(|window, cx| window.press("escape", cx));
+    fixture.update(|window, _| assert!(window.try_find("cached-search-suggestions").is_none()));
+    fixture.update(|window, cx| window.click("search-input", cx));
+    fixture.cx.advance_clock(Duration::from_millis(130));
+    fixture.wait_for(|window, _| window.try_find("cached-search-suggestions").is_some());
+    fixture.update(|window, _| assert!(window.try_find(("cached-search-track", 0usize)).is_some()));
+}
+
+#[test]
 fn the_dropdown_asks_spotify_after_a_pause_and_opens_a_result() {
     let mut fixture = cached_search_fixture();
     fixture.update(|window, cx| window.input("Song", cx));
@@ -713,6 +727,35 @@ fn autoplay_switch_updates_preferences_and_rendered_state() {
     fixture.update(|window, cx| {
         assert!(services::AppServices::preferences(cx).autoplay);
         assert_eq!(window.find("settings-autoplay").checked(), Some(true));
+    });
+    fixture.no_commands();
+}
+
+#[test]
+fn the_spotify_sharing_switch_starts_on_and_is_remembered() {
+    let mut fixture = Fixture::new(true);
+    fixture.update(|window, cx| window.click(("settings-tab", 1usize), cx));
+    fixture.update(|window, cx| {
+        assert_eq!(
+            window.find("settings-share-with-spotify").checked(),
+            Some(true)
+        );
+        window.click("settings-share-with-spotify", cx);
+    });
+    fixture.update(|window, cx| {
+        assert!(!services::AppServices::preferences(cx).share_with_spotify);
+        assert_eq!(
+            window.find("settings-share-with-spotify").checked(),
+            Some(false)
+        );
+        window.click("settings-share-with-spotify", cx);
+    });
+    fixture.update(|window, cx| {
+        assert!(services::AppServices::preferences(cx).share_with_spotify);
+        assert_eq!(
+            window.find("settings-share-with-spotify").checked(),
+            Some(true)
+        );
     });
     fixture.no_commands();
 }
@@ -1672,6 +1715,114 @@ fn loaded_playlist_row_opens_album_without_fetching_more_tracks() {
     fixture.update(|window, cx| window.click(("track-album", 0usize), cx));
     assert_eq!(fixture.requested_album(), "album-grease");
     fixture.no_commands();
+}
+
+#[test]
+fn xray_asks_for_the_loaded_songs_once_and_shows_them_beside_each_song() {
+    let mut fixture = Fixture::new(false);
+    let workspace = fixture.workspace.clone().unwrap();
+    fixture.update(|_, cx| {
+        workspace.upgrade().unwrap().update(cx, |workspace, cx| {
+            workspace.load_playlist(paged_playlist(), cx);
+            workspace.navigate(Route::Playlist, cx);
+        })
+    });
+    let BackendCommand::LoadPlaylist { respond, .. } = fixture.backend.commands.try_recv().unwrap()
+    else {
+        panic!("playlist")
+    };
+    respond
+        .send(Ok(model::PlaylistTrackPage {
+            tracks: vec![track(0), track(1)],
+            source_offsets: vec![],
+            next_offset: None,
+            total: 2,
+        }))
+        .unwrap();
+    fixture.update(|_, _| {});
+    // Nothing is asked until the listener asks for it.
+    fixture.no_commands();
+    fixture.update(|window, _| assert!(window.try_find(("track-xray", 0usize)).is_none()));
+
+    fixture.update(|window, cx| window.click("playlist-xray", cx));
+    let BackendCommand::LoadAudioFeatures { track_ids, respond } =
+        fixture.backend.commands.try_recv().unwrap()
+    else {
+        panic!("expected a request for song details")
+    };
+    assert_eq!(
+        track_ids,
+        vec![track(0).source_id, track(1).source_id],
+        "every loaded song, in one request"
+    );
+    fixture.no_commands();
+    respond
+        .send(Ok(std::collections::HashMap::from([(
+            track(0).source_id,
+            crate::xray::AudioFeatures {
+                tempo: 124.2,
+                key: 9,
+                mode: 0,
+                energy: 0.8,
+                loudness: -7.,
+                danceability: 0.6,
+                valence: 0.5,
+            },
+        )])))
+        .unwrap();
+    fixture.cx.run_until_parked();
+    fixture.update(|window, _| {
+        assert!(window.try_find(("track-xray", 0usize)).is_some());
+        assert!(window.try_find(("track-xray", 1usize)).is_some());
+    });
+    fixture.no_commands();
+
+    // Off again: the album column comes back.
+    fixture.update(|window, cx| window.click("playlist-xray", cx));
+    fixture.update(|window, _| assert!(window.try_find(("track-xray", 0usize)).is_none()));
+    fixture.no_commands();
+}
+
+#[test]
+fn a_failed_xray_says_so_and_asks_again_next_time() {
+    let mut fixture = Fixture::new(false);
+    let workspace = fixture.workspace.clone().unwrap();
+    fixture.update(|_, cx| {
+        workspace.upgrade().unwrap().update(cx, |workspace, cx| {
+            workspace.load_playlist(paged_playlist(), cx);
+            workspace.navigate(Route::Playlist, cx);
+        })
+    });
+    let BackendCommand::LoadPlaylist { respond, .. } = fixture.backend.commands.try_recv().unwrap()
+    else {
+        panic!("playlist")
+    };
+    respond
+        .send(Ok(model::PlaylistTrackPage {
+            tracks: vec![track(0)],
+            source_offsets: vec![],
+            next_offset: None,
+            total: 1,
+        }))
+        .unwrap();
+    fixture.update(|_, _| {});
+    fixture.update(|window, cx| window.click("playlist-xray", cx));
+    let BackendCommand::LoadAudioFeatures { respond, .. } =
+        fixture.backend.commands.try_recv().unwrap()
+    else {
+        panic!("expected a request for song details")
+    };
+    respond.send(Err(anyhow::anyhow!("offline"))).unwrap();
+    fixture.cx.run_until_parked();
+    // A failure is not retried by itself.
+    fixture.no_commands();
+    // Turning it off and on again asks again.
+    fixture.update(|window, cx| window.click("playlist-xray", cx));
+    fixture.update(|window, cx| window.click("playlist-xray", cx));
+    assert!(matches!(
+        fixture.backend.commands.try_recv().unwrap(),
+        BackendCommand::LoadAudioFeatures { .. }
+    ));
 }
 
 #[test]
@@ -5967,8 +6118,35 @@ fn scrolling_the_lyrics_leaves_them_be_until_the_listener_goes_back_to_live() {
         assert!(pill.center().y < lines.center().y, "the live line is above");
     });
 
-    // One click glides back to the line, and the way back goes.
-    fixture.update(|window, cx| window.click("lyrics-return", cx));
+    // One click glides back to the line, and the way back goes. The pill sits
+    // over the lines, so a real pointer click must not also seek to the line
+    // beneath it: that would jump the song instead of just following it.
+    let pill = fixture.update(|window, _| window.find("lyrics-return").bounds().center());
+    fixture.update(|window, cx| {
+        window.dispatch_event(
+            MouseMoveEvent {
+                position: pill,
+                pressed_button: None,
+                modifiers: Default::default(),
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+    fixture.mouse_down(pill);
+    fixture.update(|window, cx| {
+        window.dispatch_event(
+            MouseUpEvent {
+                button: MouseButton::Left,
+                position: pill,
+                modifiers: Default::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+    fixture.no_commands();
     frames(&mut fixture, 40);
     assert!(!fixture.lyrics_browsing());
     // The song played on while it was being read, so the line being sung may be
@@ -6944,28 +7122,39 @@ fn credits(roles: &[(&str, Players)]) -> crate::credits::Credits {
     }
 }
 
+/// The Spotify id and ISRC a credits lookup was sent with.
+type CreditsAsked = (Option<String>, Option<String>);
+
 fn open_credits(
     fixture: &mut Fixture,
     index: usize,
 ) -> (
-    String,
+    CreditsAsked,
     tokio::sync::oneshot::Sender<anyhow::Result<crate::credits::Credits>>,
 ) {
     fixture.right_click_track(index);
     fixture.update(|window, cx| window.click(("track-menu-credits", index), cx));
-    let BackendCommand::LoadCredits { isrc, respond } =
-        fixture.backend.commands.try_recv().unwrap()
+    let BackendCommand::LoadCredits {
+        track_id,
+        isrc,
+        respond,
+    } = fixture.backend.commands.try_recv().unwrap()
     else {
         panic!("expected a credits lookup")
     };
-    (isrc, respond)
+    ((track_id, isrc), respond)
 }
 
 #[test]
 fn credits_open_from_a_songs_menu_show_who_made_it_and_close_with_escape() {
     let mut fixture = Fixture::new(false);
-    let (isrc, respond) = open_credits(&mut fixture, 1);
-    assert_eq!(isrc, track(1).isrc.unwrap(), "asked by the song's ISRC");
+    let ((track_id, isrc), respond) = open_credits(&mut fixture, 1);
+    assert_eq!(
+        track_id,
+        Some(track(1).source_id),
+        "asked by the song's Spotify id"
+    );
+    assert_eq!(isrc, track(1).isrc, "with its ISRC as the fallback");
     fixture.update(|window, _| {
         assert!(window.try_find("credits-dialog").is_some());
         assert!(window.try_find("credits-loading").is_some());

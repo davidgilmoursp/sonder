@@ -41,6 +41,42 @@ const MONTHS: &[Month] = &[
         name: "December 2026",
         days: &[
             Day {
+                date: "Dec 15, 2026",
+                releases: &[Release {
+                    version: "0.8.101",
+                    notes: &[
+                        Note(
+                            Better,
+                            "Click back into the search bar and the dropdown comes back for what you typed.",
+                        ),
+                        Note(
+                            Better,
+                            "The search bar is the same size on artist pages as everywhere else.",
+                        ),
+                        Note(
+                            Fixed,
+                            "Saving a link to Local Files no longer says it failed when the song saved, including songs with accents or other letters in the title.",
+                        ),
+                        Note(
+                            Better,
+                            "Playlists have an X-ray button. It shows each song's tempo (BPM), key and energy beside it, for the songs loaded so far.",
+                        ),
+                        Note(
+                            Better,
+                            "Sonder now shows up as a device in Spotify while you play, so Discord's Spotify status and your other Spotify apps can see what you're listening to. Turn it off in Settings > Connections.",
+                        ),
+                        Note(
+                            Better,
+                            "Song credits come from Spotify first, the same list its own app shows. They fall back to MusicBrainz when Spotify has none.",
+                        ),
+                        Note(
+                            Fixed,
+                            "“Back to live” in the lyrics only follows the song now. It no longer jumps the song back to the line under the button.",
+                        ),
+                    ],
+                }],
+            },
+            Day {
                 date: "Dec 9, 2026",
                 releases: &[
                     Release {

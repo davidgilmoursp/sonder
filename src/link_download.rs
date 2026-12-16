@@ -15,7 +15,7 @@ mod page;
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use serde::Deserialize;
 use std::{
-    io::{BufRead as _, BufReader, Read as _, Write as _},
+    io::{BufRead, BufReader, Read as _, Write as _},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
@@ -1516,6 +1516,25 @@ fn saved_since(folder: &Path, since: SystemTime) -> Vec<PathBuf> {
     found
 }
 
+/// The lines of a stream, whatever bytes they hold. `BufRead::lines` stops
+/// at the first line that is not valid UTF-8, and on Windows the downloader
+/// can print a title in the console's own code page; stopping there would lose
+/// the line that names the saved file and every one after it.
+fn lossy_lines(mut reader: impl BufRead) -> impl Iterator<Item = String> {
+    let mut bytes = Vec::new();
+    std::iter::from_fn(move || {
+        bytes.clear();
+        match reader.read_until(b'\n', &mut bytes) {
+            Ok(0) | Err(_) => None,
+            Ok(_) => Some(
+                String::from_utf8_lossy(&bytes)
+                    .trim_end_matches(['\r', '\n'])
+                    .to_owned(),
+            ),
+        }
+    })
+}
+
 fn run_yt_dlp(
     job: &Job,
     yt_dlp: &Path,
@@ -1527,6 +1546,10 @@ fn run_yt_dlp(
     let started = SystemTime::now();
     let mut child = command(yt_dlp)
         .args(yt_dlp_arguments(job, ffmpeg, plain))
+        // Output in UTF-8, so a title with accents or other scripts reads
+        // back as the name the file was saved under.
+        .env("PYTHONIOENCODING", "utf-8")
+        .env("PYTHONUTF8", "1")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -1557,7 +1580,7 @@ fn run_yt_dlp(
     };
     let mut files = Vec::new();
     let mut item: Option<(usize, usize)> = None;
-    for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+    for line in lossy_lines(BufReader::new(stdout)) {
         if let Some(path) = line.strip_prefix("SONDER_FILE ") {
             files.push(PathBuf::from(path.trim()));
         } else if let Some(Update::Working {
@@ -1603,27 +1626,23 @@ fn run_yt_dlp(
         );
         return Ok(files);
     }
-    if files.is_empty() && status.success() {
-        bail!("That link had no audio to save.");
-    }
     // The downloader can fail after the song is saved, on a cover or a tag,
-    // and then never names the file. A song that is on disk is a save, not
-    // an error.
+    // and then never names the file. It can also name it in letters the path
+    // does not use (a title with accents, say), so the name it printed points
+    // nowhere even though the song is saved. Either way, a song that is on
+    // disk is a save, not an error.
     let saved = saved_since(&job.folder, started);
     if !saved.is_empty() {
-        log::warn!(
-            "link download finished with warnings (plain: {plain}, exit {status}): {}",
-            errors.trim()
-        );
-        return Ok(files
-            .into_iter()
-            .chain(saved)
-            .fold(Vec::new(), |mut all, path| {
-                if !all.contains(&path) {
-                    all.push(path);
-                }
-                all
-            }));
+        if !status.success() {
+            log::warn!(
+                "link download finished with warnings (plain: {plain}, exit {status}): {}",
+                errors.trim()
+            );
+        }
+        return Ok(saved);
+    }
+    if status.success() {
+        bail!("That link had no audio to save.");
     }
     log::warn!(
         "link download failed (plain: {plain}, exit {status}): {}",
@@ -1635,6 +1654,16 @@ fn run_yt_dlp(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn output_in_another_code_page_does_not_end_the_reading() {
+        // "Café" in Windows-1252 is not valid UTF-8.
+        let output: &[u8] = b"[download] 10%\r\nSONDER_FILE C:\\Music\\Caf\xe9.mp3\nlast line";
+        let lines: Vec<String> = lossy_lines(output).collect();
+        assert_eq!(lines.len(), 3);
+        assert!(lines[1].starts_with("SONDER_FILE C:\\Music\\Caf"));
+        assert_eq!(lines[2], "last line");
+    }
 
     #[test]
     fn links_are_found_among_any_separators_and_deduplicated() {
