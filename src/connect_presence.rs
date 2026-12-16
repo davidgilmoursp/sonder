@@ -42,6 +42,9 @@ pub struct Report {
     pub duration_ms: u32,
     pub position_ms: u32,
     pub playing: bool,
+    /// Where the song came from, which Spotify's own apps always say.
+    pub album_uri: Option<String>,
+    pub artist_uri: Option<String>,
 }
 
 /// Decides when the player's state is worth sending: when the song changes,
@@ -69,6 +72,14 @@ impl Reporter {
                 duration_ms: track.duration_ms,
                 position_ms: position_ms.min(track.duration_ms),
                 playing,
+                album_uri: track
+                    .album_ref
+                    .as_ref()
+                    .and_then(|album| album.spotify_uri.clone()),
+                artist_uri: track
+                    .artists
+                    .first()
+                    .and_then(|artist| artist.spotify_uri.clone()),
             })
         });
         let Some(report) = report else {
@@ -144,6 +155,7 @@ fn now_ms() -> i64 {
 
 /// What Spotify keeps for this device.
 struct State {
+    device_id: String,
     request: PutStateRequest,
     started_at: Option<i64>,
 }
@@ -175,6 +187,7 @@ impl State {
             ..Default::default()
         };
         Self {
+            device_id: session.device_id().to_owned(),
             request: PutStateRequest {
                 member_type: EnumOrUnknown::new(MemberType::CONNECT_STATE),
                 put_state_reason: EnumOrUnknown::new(PutStateReason::NEW_DEVICE),
@@ -207,8 +220,33 @@ impl State {
             .and_then(|device| device.player_state.as_mut())
             .expect("the player state is always there");
         if player.track.uri != report.uri {
+            // A new song starts a new playback, as it does in Spotify's apps.
             player.playback_id = format!("{:032x}", u128::try_from(now).unwrap_or_default());
+            player.queue_revision = format!("{now}");
         }
+        // The listener chose this, as far as Spotify can tell: Spotify's apps
+        // say so for every click, and anything reading the account's listening
+        // treats a song the player moved to by itself as less certain.
+        player.is_system_initiated = false;
+        let context = report.album_uri.clone().unwrap_or_default();
+        player.context_uri = context.clone();
+        player.context_url = if context.is_empty() {
+            String::new()
+        } else {
+            format!("context://{context}")
+        };
+        player.play_origin = MessageField::some(PlayOrigin {
+            feature_identifier: if context.is_empty() {
+                "your_library".to_owned()
+            } else {
+                "album".to_owned()
+            },
+            feature_version: format!("sonder-{}", env!("CARGO_PKG_VERSION")),
+            referrer_identifier: "your_library".to_owned(),
+            device_identifier: self.device_id.clone(),
+            ..Default::default()
+        });
+        player.position = i64::from(report.position_ms);
         player.timestamp = now;
         player.position_as_of_timestamp = i64::from(report.position_ms);
         player.duration = i64::from(report.duration_ms);
@@ -218,7 +256,16 @@ impl State {
         player.playback_speed = if report.playing { 1. } else { 0. };
         player.track = MessageField::some(ProvidedTrack {
             uri: report.uri.clone(),
+            uid: report.uri.rsplit(':').next().unwrap_or_default().to_owned(),
             provider: "context".to_owned(),
+            album_uri: context.clone(),
+            artist_uri: report.artist_uri.clone().unwrap_or_default(),
+            metadata: [
+                ("entity_uri".to_owned(), report.uri.clone()),
+                ("context_uri".to_owned(), context),
+                ("is_queued".to_owned(), "false".to_owned()),
+            ]
+            .into(),
             ..Default::default()
         });
         self.request.is_active = true;
@@ -350,11 +397,28 @@ mod tests {
                 duration_ms: 213_573,
                 position_ms: 30_000,
                 playing: true,
+                album_uri: Some("spotify:album:4xhsdVLg3DGSzUXVHYlO8p".into()),
+                artist_uri: Some("spotify:artist:0gxyHStUsqpMadRV0Di1Qt".into()),
             });
-            for reason in [
+            for (step, reason) in [
                 PutStateReason::NEW_DEVICE,
                 PutStateReason::PLAYER_STATE_CHANGED,
-            ] {
+                PutStateReason::PLAYER_STATE_CHANGED,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if step == 2 {
+                    // The next song, as the player reports it.
+                    state.apply(&Report {
+                        uri: "spotify:track:7ouMYWpwJ422jRcDASZB7P".into(),
+                        duration_ms: 200_000,
+                        position_ms: 0,
+                        playing: true,
+                        album_uri: None,
+                        artist_uri: None,
+                    });
+                }
                 state.request.put_state_reason = EnumOrUnknown::new(reason);
                 let answer = session
                     .spclient()
@@ -446,5 +510,25 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(report.position_ms, 200_000);
+    }
+
+    #[test]
+    fn a_report_carries_where_the_song_came_from() {
+        let mut song = spotify("spotify:track:a");
+        song.album_ref = Some(crate::model::AlbumRef {
+            spotify_uri: Some("spotify:album:x".into()),
+            ..Default::default()
+        });
+        song.artists = vec![crate::model::ArtistRef {
+            name: "Artist".into(),
+            source_id: None,
+            spotify_uri: Some("spotify:artist:y".into()),
+        }];
+        let report = Reporter::default()
+            .next(Some(&song), true, 0, Instant::now())
+            .unwrap()
+            .unwrap();
+        assert_eq!(report.album_uri.as_deref(), Some("spotify:album:x"));
+        assert_eq!(report.artist_uri.as_deref(), Some("spotify:artist:y"));
     }
 }

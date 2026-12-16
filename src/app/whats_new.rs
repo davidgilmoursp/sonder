@@ -42,23 +42,32 @@ const MONTHS: &[Month] = &[
         days: &[
             Day {
                 date: "Dec 16, 2026",
-                releases: &[Release {
-                    version: "0.8.102",
-                    notes: &[
-                        Note(
+                releases: &[
+                    Release {
+                        version: "0.8.103",
+                        notes: &[Note(
                             Better,
-                            "Pin an album from its ... menu and it appears under Albums in the sidebar, below your playlists.",
-                        ),
-                        Note(
-                            Better,
-                            "A playlist's ... menu is now a round button the size of Play, with Pin and X-ray inside.",
-                        ),
-                        Note(
-                            Fixed,
-                            "The dashed Create playlist button now shrinks smoothly with the sidebar instead of jumping.",
-                        ),
-                    ],
-                }],
+                            "Sonder tells Spotify more about each song it plays, which should make Discord's Spotify status switch to the new song sooner.",
+                        )],
+                    },
+                    Release {
+                        version: "0.8.102",
+                        notes: &[
+                            Note(
+                                Better,
+                                "Pin an album from its ... menu and it appears under Albums in the sidebar, below your playlists.",
+                            ),
+                            Note(
+                                Better,
+                                "A playlist's ... menu is now a round button the size of Play, with Pin and X-ray inside.",
+                            ),
+                            Note(
+                                Fixed,
+                                "The dashed Create playlist button now shrinks smoothly with the sidebar instead of jumping.",
+                            ),
+                        ],
+                    },
+                ],
             },
             Day {
                 date: "Dec 15, 2026",
