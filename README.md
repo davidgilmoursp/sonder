@@ -71,7 +71,7 @@ needed. See [Windows setup](docs/WINDOWS.md) and [releasing](docs/RELEASING.md).
 - Scale the UI from 75% to 125% with saved zoom presets
 - Use current-track play/pause controls directly in any track list
 - Now Playing and media key controls
-- Optional Discord Rich Presence with current track, artist, artwork, and progress
+- Shows on Discord through Spotify's own connection (Sonder appears as a Spotify device)
 - Light, dark, and system appearances
 - Persistent playback and library state
 

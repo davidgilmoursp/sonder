@@ -23,7 +23,6 @@ pub(super) enum SettingsEvent {
     SetPlayer(crate::playback::Engine),
     SetLaunchAtLogin(bool),
     SetLyricsView(LyricsView),
-    SetDiscord(crate::discord::Config),
     SetLastfm(crate::lastfm::Config),
     /// Writes the equalizer to the settings file. The sound already follows
     /// every change; this is sent when a gesture ends.
@@ -84,9 +83,6 @@ pub(super) struct Settings {
     startup_focus: FocusHandle,
     automatic_updates_focus: FocusHandle,
     automatic_install_focus: FocusHandle,
-    discord_focus: FocusHandle,
-    discord_application_id: Entity<InputState>,
-    discord_error: Option<SharedString>,
     lastfm_focus: FocusHandle,
     lastfm_api_key: Entity<InputState>,
     lastfm_api_secret: Entity<InputState>,
@@ -128,14 +124,6 @@ impl EventEmitter<SettingsEvent> for Settings {}
 
 impl Settings {
     pub(super) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let discord_id = services::AppServices::discord_config(cx)
-            .application_id
-            .clone();
-        let discord_application_id = cx.new(|cx| {
-            let mut input = InputState::new(window, cx).placeholder("Discord Application ID");
-            input.set_value(discord_id, window, cx);
-            input
-        });
         let mut subscriptions = Vec::new();
         // The reset button shows only while Spotify's limit is on, so the page
         // redraws when that changes. It checks a flag, nothing more.
@@ -156,20 +144,6 @@ impl Settings {
             }
         })
         .detach();
-        subscriptions.push(cx.subscribe(
-            &discord_application_id,
-            |this, _, event: &InputEvent, cx| match event {
-                InputEvent::Change => {
-                    this.discord_error = None;
-                    cx.notify();
-                }
-                InputEvent::PressEnter { .. } => {
-                    let enabled = services::AppServices::discord_config(cx).enabled;
-                    this.save_discord(enabled, cx);
-                }
-                _ => {}
-            },
-        ));
         let lastfm_api_key = cx.new(|cx| {
             let mut input = InputState::new(window, cx).placeholder("Last.fm API key");
             input.set_value(
@@ -207,7 +181,6 @@ impl Settings {
             startup_focus: cx.focus_handle(),
             automatic_updates_focus: cx.focus_handle(),
             automatic_install_focus: cx.focus_handle(),
-            discord_focus: cx.focus_handle(),
             lastfm_focus: cx.focus_handle(),
             lastfm_api_key,
             lastfm_api_secret,
@@ -221,8 +194,6 @@ impl Settings {
             voice_capture_focus: cx.focus_handle(),
             voice_capturing: false,
             voice_error: None,
-            discord_application_id,
-            discord_error: None,
             cache_cleared: false,
             local_files_error: None,
             outputs: Vec::new(),
@@ -1598,7 +1569,7 @@ impl Settings {
                                     }),
                             ),
                     )
-                    .child(self.discord_section(palette, window, cx))
+                    .child(self.spotify_activity_section(palette, window, cx))
                     .child(self.lastfm_section(palette, window, cx))
                     )
                     .when(tab == SettingsTab::System, |content| content
@@ -1659,34 +1630,6 @@ impl Settings {
                             }))
                     }),
             )
-    }
-
-    fn save_discord(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        // Turning sharing off must always work, even if the field contains
-        // an unfinished edit. Keep the saved ID when disabling the toggle.
-        let saved = services::AppServices::discord_config(cx);
-        let application_id = if !enabled && saved.enabled {
-            saved.application_id.clone()
-        } else {
-            self.discord_application_id
-                .read(cx)
-                .value()
-                .trim()
-                .to_owned()
-        };
-        if (enabled || !application_id.is_empty())
-            && !crate::discord::valid_application_id(&application_id)
-        {
-            self.discord_error = Some("Enter the numeric Application ID from Discord's Developer Portal, not a bot token.".into());
-            cx.notify();
-            return;
-        }
-        self.discord_error = None;
-        cx.emit(SettingsEvent::SetDiscord(crate::discord::Config {
-            enabled,
-            application_id,
-        }));
-        cx.notify();
     }
 
     fn set_lastfm_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
@@ -1840,17 +1783,16 @@ impl Settings {
                 .when_some(self.lastfm_status.clone(), |card, status| card.child(div().mt_2().text_sm().text_color(rgb(palette.text)).child(status))))
     }
 
-    fn discord_section(
+    fn spotify_activity_section(
         &self,
         palette: CadencePalette,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let enabled = services::AppServices::discord_config(cx).enabled;
         let share_with_spotify = services::AppServices::preferences(cx).share_with_spotify;
         let share_local = services::AppServices::preferences(cx).share_local_with_spotify;
         div().mt_12()
-            .child(Self::settings_section_header(palette, "Discord", "Optionally show what you're listening to on your Discord profile."))
+            .child(Self::settings_section_header(palette, "Spotify activity", "Let Discord and your other Spotify apps see what you play here."))
             .child(div().mt_4().rounded_2xl().border_1().border_color(rgb(palette.border))
                 .bg(rgb(palette.surface_raised)).p_5()
                 .child(Self::playback_setting_row(palette, "Show Sonder on Spotify",
@@ -1864,26 +1806,7 @@ impl Settings {
                     components::focus_ring_around(palette, &self.spotify_share_local_focus, window, cx,
                         Switch::new("settings-share-local-with-spotify")
                             .cursor_pointer().focus_ring(false).checked(share_local)
-                            .on_click(cx.listener(|_, share: &bool, _, cx| cx.emit(SettingsEvent::SetShareLocalWithSpotify(*share))))))))
-                .child(div().mt_5().pt_5().border_t_1().border_color(rgb(palette.border)).child(Self::playback_setting_row(palette, "Share listening activity", "Requires Discord desktop. Activity clears while paused or signed out.",
-                    components::focus_ring_around(palette, &self.discord_focus, window, cx,
-                        Switch::new("settings-discord-enabled")
-.cursor_pointer().focus_ring(false).checked(enabled)
-                            .on_click(cx.listener(|this, enabled: &bool, _, cx| this.save_discord(*enabled, cx)))))))
-                .child(div().mt_5().pt_5().border_t_1().border_color(rgb(palette.border))
-                    .child(div().text_xs().text_color(rgb(palette.text)).child("Discord Application ID"))
-                    .child(div().mt_2().flex().gap_3()
-                        .child(Input::new(&self.discord_application_id).id("settings-discord-application-id").flex_1().min_w_0())
-                        .child(components::settings_button(palette, "settings-discord-save", "Save")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let enabled = services::AppServices::discord_config(cx).enabled;
-                                this.save_discord(enabled, cx);
-                            }))))
-                    .child(div().mt_2().text_size(tokens::CAPTION_TEXT).text_color(rgb(palette.text_muted))
-                        .child("Create a Discord application named Sonder and paste its public Application ID. No bot token needed."))
-                    .child(components::settings_button(palette, "settings-discord-portal", "Open Discord Developer Portal")
-                        .mt_3().on_click(|_, _, cx| cx.open_url("https://discord.com/developers/applications")))
-                    .when_some(self.discord_error.clone(), |card, error| card.child(div().mt_2().text_sm().text_color(rgb(palette.text)).child(error)))))
+                            .on_click(cx.listener(|_, share: &bool, _, cx| cx.emit(SettingsEvent::SetShareLocalWithSpotify(*share)))))))))
     }
 
     fn updates_section(

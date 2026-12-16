@@ -44,6 +44,13 @@ const MONTHS: &[Month] = &[
                 date: "Dec 16, 2026",
                 releases: &[
                     Release {
+                        version: "0.8.105",
+                        notes: &[Note(
+                            Better,
+                            "Settings no longer has the separate Discord switch and Application ID. Show Sonder on Spotify now covers Discord.",
+                        )],
+                    },
+                    Release {
                         version: "0.8.104",
                         notes: &[Note(
                             Better,

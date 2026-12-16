@@ -550,15 +550,6 @@ impl Store {
         })
     }
 
-    pub(crate) fn discord_config(&self) -> Result<crate::discord::Config> {
-        Ok(crate::discord::Config {
-            enabled: self.preference("discord_enabled")?.as_deref() == Some("true"),
-            application_id: self
-                .preference("discord_application_id")?
-                .unwrap_or_default(),
-        })
-    }
-
     /// Voice play's settings. Anything unreadable falls back to the default,
     /// so a damaged value never blocks the app.
     pub(crate) fn voice_config(&self) -> Result<crate::voice::Config> {
@@ -633,28 +624,6 @@ impl Store {
             ),
             ("lastfm_api_key", config.api_key.as_str()),
             ("lastfm_username", config.username.as_str()),
-        ] {
-            transaction.execute(
-                "INSERT INTO preferences (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-                params![key, value],
-            )?;
-        }
-        transaction.commit()?;
-        Ok(())
-    }
-
-    pub(crate) fn set_discord_config(&mut self, config: &crate::discord::Config) -> Result<()> {
-        anyhow::ensure!(
-            !config.enabled || crate::discord::valid_application_id(&config.application_id),
-            "enter a valid Discord Application ID"
-        );
-        let transaction = self.connection.transaction()?;
-        for (key, value) in [
-            (
-                "discord_enabled",
-                if config.enabled { "true" } else { "false" },
-            ),
-            ("discord_application_id", config.application_id.as_str()),
         ] {
             transaction.execute(
                 "INSERT INTO preferences (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
@@ -1655,34 +1624,6 @@ mod tests {
         let repaired = store.voice_config().unwrap();
         assert_eq!(repaired.hotkey, crate::voice::Hotkey::default());
         assert_eq!(repaired.model, crate::voice::Config::default().model);
-    }
-
-    #[test]
-    fn discord_configuration_is_opt_in_and_persists_atomically() {
-        let mut store = Store::in_memory().unwrap();
-        assert_eq!(
-            store.discord_config().unwrap(),
-            crate::discord::Config::default()
-        );
-        let config = crate::discord::Config {
-            enabled: true,
-            application_id: "123456789012345678".into(),
-        };
-        store.set_discord_config(&config).unwrap();
-        assert_eq!(store.discord_config().unwrap(), config);
-        let invalid = crate::discord::Config {
-            enabled: true,
-            application_id: "not-an-id".into(),
-        };
-        assert!(store.set_discord_config(&invalid).is_err());
-        assert_eq!(store.discord_config().unwrap(), config);
-        store
-            .set_discord_config(&crate::discord::Config {
-                enabled: false,
-                ..config
-            })
-            .unwrap();
-        assert!(!store.discord_config().unwrap().enabled);
     }
 
     #[test]

@@ -19,8 +19,6 @@ pub(super) struct AppServices {
     image_cache: Entity<image_cache::BoundedImageCache>,
     brand_mark: Arc<gpui_kit::Image>,
     media_controls: Option<media_controls::SystemMediaControls>,
-    discord_config: crate::discord::Config,
-    discord: Option<crate::discord::Presence>,
     /// Decides when Spotify is told what is playing.
     spotify_report: crate::connect_presence::Reporter,
     lastfm_config: crate::lastfm::Config,
@@ -91,8 +89,6 @@ impl AppServices {
                 include_bytes!("../../assets/sonder-mark.png").to_vec(),
             )),
             media_controls: None,
-            discord_config: crate::discord::Config::default(),
-            discord: None,
             spotify_report: crate::connect_presence::Reporter::default(),
             lastfm_config: crate::lastfm::Config::default(),
             lastfm: None,
@@ -162,7 +158,6 @@ impl AppServices {
             if let Some(controls) = services.media_controls.as_mut() {
                 controls.sync(player.read(cx));
             }
-            services.publish_discord(cx);
             services.publish_spotify(cx);
             services.publish_lastfm(cx);
             cx.set_global(services);
@@ -185,7 +180,6 @@ impl AppServices {
         .detach();
         cx.observe(&session, |_, cx| {
             let mut services = cx.remove_global::<Self>();
-            services.publish_discord(cx);
             services.publish_spotify(cx);
             services.publish_lastfm(cx);
             cx.set_global(services);
@@ -193,10 +187,6 @@ impl AppServices {
         })
         .detach();
         let media_controls = media_controls::SystemMediaControls::attach(player_for_media, cx);
-        let discord_config = store
-            .as_ref()
-            .and_then(|store| store.discord_config().ok())
-            .unwrap_or_default();
         let lastfm_config = store
             .as_ref()
             .and_then(|store| store.lastfm_config().ok())
@@ -204,13 +194,6 @@ impl AppServices {
         let lastfm = if lastfm_config.enabled {
             crate::lastfm::Scrobbler::start(&lastfm_config)
                 .map_err(|error| log::warn!("could not enable Last.fm: {error}"))
-                .ok()
-        } else {
-            None
-        };
-        let discord = if discord_config.enabled {
-            crate::discord::Presence::start(discord_config.application_id.clone())
-                .map_err(|error| log::warn!("could not enable Discord presence: {error}"))
                 .ok()
         } else {
             None
@@ -225,8 +208,6 @@ impl AppServices {
             image_cache,
             brand_mark,
             media_controls,
-            discord_config,
-            discord,
             spotify_report: crate::connect_presence::Reporter::default(),
             lastfm_config,
             lastfm,
@@ -297,48 +278,6 @@ impl AppServices {
         {
             log::warn!("could not save the album review: {error}");
         }
-    }
-
-    pub(super) fn discord_config(cx: &App) -> &crate::discord::Config {
-        &cx.global::<Self>().discord_config
-    }
-
-    pub(super) fn set_discord_config(
-        config: crate::discord::Config,
-        cx: &mut App,
-    ) -> anyhow::Result<()> {
-        anyhow::ensure!(
-            !config.enabled || crate::discord::valid_application_id(&config.application_id),
-            "enter a valid Discord Application ID"
-        );
-        let mut services = cx.remove_global::<Self>();
-        let result = (|| -> anyhow::Result<()> {
-            let replacement = if config.enabled
-                && (services.discord.is_none()
-                    || services.discord_config.application_id != config.application_id)
-            {
-                Some(crate::discord::Presence::start(
-                    config.application_id.clone(),
-                )?)
-            } else {
-                None
-            };
-            services
-                .store
-                .as_mut()
-                .ok_or_else(|| anyhow::anyhow!("settings storage is unavailable"))?
-                .set_discord_config(&config)?;
-            if !config.enabled {
-                services.discord = None;
-            } else if let Some(replacement) = replacement {
-                services.discord = Some(replacement);
-            }
-            services.discord_config = config;
-            services.publish_discord(cx);
-            Ok(())
-        })();
-        cx.set_global(services);
-        result
     }
 
     pub(super) fn lastfm_config(cx: &App) -> &crate::lastfm::Config {
@@ -414,17 +353,6 @@ impl AppServices {
             backend
                 .handle()
                 .send(crate::backend::BackendCommand::ReportPlayback(report));
-        }
-    }
-
-    fn publish_discord(&mut self, cx: &App) {
-        if let Some(discord) = self.discord.as_mut() {
-            let player = self.player.read(cx);
-            discord.sync(
-                player.now_playing(),
-                player.playing() && self.session.read(cx).is_ready(),
-                player.position_ms(cx.background_executor().now()),
-            );
         }
     }
 
@@ -1069,7 +997,6 @@ impl AppServices {
     /// Saves the live position and stops the worker thread. The process exits
     /// straight after `applicationWillTerminate:`, so nothing else will.
     fn shutdown(cx: &mut App) {
-        cx.global_mut::<Self>().discord = None;
         cx.global_mut::<Self>().lastfm = None;
         let position_ms = Self::player(cx).read(cx).position_snapshot();
         // Stop the worker before writing, both because its shutdown drops any

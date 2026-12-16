@@ -313,16 +313,6 @@ impl Workspace {
                     }
                     cx.notify();
                 }
-                settings::SettingsEvent::SetDiscord(config) => {
-                    if let Err(error) =
-                        services::AppServices::set_discord_config(config.clone(), cx)
-                    {
-                        this.last_error =
-                            Some(format!("Could not save Discord settings: {error}").into());
-                    }
-                    this.settings.update(cx, |_, cx| cx.notify());
-                    cx.notify();
-                }
                 settings::SettingsEvent::SetLastfm(config) => {
                     if let Err(error) = services::AppServices::set_lastfm_config(config.clone(), cx)
                     {

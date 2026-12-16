@@ -157,31 +157,14 @@ need access to the build machine's Cargo registry or source checkout. The
 vendored GPUI portability patch affects debug shader loading only; release
 builds retain precompiled shaders.
 
-## Discord Rich Presence
+## Showing what you play on Discord
 
-1. Open **Settings → Discord → Open Discord Developer Portal**.
-2. Create an application named **Sonder**, then copy its **Application ID**
-   from General Information. This is public; no bot token or client secret is needed.
-3. Paste it into the **Discord Application ID** field, click **Save**, and enable
-   **Share listening activity**.
-4. Keep the Discord desktop application running with activity sharing enabled,
-   then play a track in Sonder.
-
-Your profile shows a Listening activity with track/artist details, album art
-when available, progress timestamps, and an Open in Spotify button. The activity
-clears when paused, signed out, disabled, or Sonder exits. Browser-only Discord
-cannot receive local IPC. This is Sonder Rich Presence, rather than Spotify's
-native account connection or Listen Along feature.
-
-Sharing defaults to off. When disabled it creates no IPC connection or worker.
-When enabled, a single background worker uses local IPC, a latest-state slot,
-bounded incoming frames, and reconnect delays up to 30 seconds. Playback ticks
-are deduplicated; playing updates are limited to once per three seconds and
-pause clears promptly. No new third-party dependencies or artwork downloads
-are introduced. This is designed for low overhead; live CPU/RAM impact has not
-yet been benchmarked on Windows.
-
-Protocol reference: [Discord RPC](https://discord.com/developers/docs/topics/rpc).
+Sonder registers as a Spotify device while you play, so Discord's own Spotify
+connection shows the song. Link Spotify in Discord under **Settings →
+Connections**, then play a track in Sonder. **Settings → Connections → Show
+Sonder on Spotify** turns this off. **Show Local Files on Spotify** is off by
+default; it also sends each local song's artist, album and title to Spotify.
+Discord decides when to refresh, so a change can take a moment to appear.
 
 ## Long-running sessions
 
