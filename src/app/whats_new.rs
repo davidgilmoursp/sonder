@@ -44,6 +44,13 @@ const MONTHS: &[Month] = &[
                 date: "Dec 16, 2026",
                 releases: &[
                     Release {
+                        version: "0.8.106",
+                        notes: &[Note(
+                            Fixed,
+                            "Show Sonder on Spotify now reports song changes, pauses, and going idle the same way Spotify Desktop does, so Discord and Spotify's apps keep up immediately.",
+                        )],
+                    },
+                    Release {
                         version: "0.8.105",
                         notes: &[Note(
                             Better,

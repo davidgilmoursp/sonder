@@ -2565,6 +2565,9 @@ impl Worker {
             send_error(&self.events, error).await;
         }
         self.connection.abort_attempts();
+        if let Some(presence) = self.presence.take() {
+            presence.shutdown().await;
+        }
         self.connection.disconnect();
     }
 
@@ -2899,6 +2902,9 @@ impl Worker {
     /// Drops the live playback session and forgets the queue.
     async fn stop_playback_session(&mut self) {
         self.connection.pending_play = None;
+        if let Some(presence) = self.presence.take() {
+            presence.shutdown().await;
+        }
         self.connection.disconnect();
         abort_task(&mut self.connection.reconnect);
         self.connection.reconnect_pending = false;

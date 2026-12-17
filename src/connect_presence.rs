@@ -10,7 +10,10 @@
 //! never takes commands from other Spotify apps, so anything sent to it is
 //! refused. Every failure here is logged and ignored, because playback never
 //! depends on it.
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
 
 use anyhow::{Result, anyhow};
 use futures::StreamExt as _;
@@ -22,16 +25,21 @@ use librespot::{
     protocol::{
         connect::{Capabilities, Device, DeviceInfo, MemberType, PutStateReason, PutStateRequest},
         devices::DeviceType,
-        player::{ContextPlayerOptions, PlayOrigin, PlayerState, ProvidedTrack, Suppressions},
+        player::{
+            ContextPlayerOptions, PlayOrigin, PlayerState, ProvidedTrack, Restrictions,
+            Suppressions,
+        },
     },
 };
 use protobuf::{EnumOrUnknown, MessageField};
 use tokio::sync::watch;
 
-use crate::model::Track;
+use crate::model::{Repeat, Track};
 
 /// How long to wait for Spotify to hand the new device its connection id.
 const CONNECTION_WAIT: Duration = Duration::from_secs(30);
+/// Maximum time to wait for Spotify to acknowledge device removal on shutdown.
+const SHUTDOWN_WAIT: Duration = Duration::from_secs(2);
 /// A position this far from where the last report said it would be is a seek.
 const SEEK_TOLERANCE_MS: u32 = 2_000;
 
@@ -42,14 +50,17 @@ pub struct Report {
     pub duration_ms: u32,
     pub position_ms: u32,
     pub playing: bool,
+    pub shuffle: bool,
+    pub repeat: Repeat,
     /// Where the song came from, which Spotify's own apps always say.
     pub album_uri: Option<String>,
     pub artist_uri: Option<String>,
 }
 
 /// Decides when the player's state is worth sending: when the song changes,
-/// playback starts or stops, or the position jumps. Ordinary ticking along is
-/// not, because Spotify works the position out from the last report.
+/// playback starts or stops, options change, or the position jumps. Ordinary
+/// ticking along is not, because Spotify works the position out from the last
+/// report.
 #[derive(Default)]
 pub(crate) struct Reporter {
     last: Option<(Report, Instant)>,
@@ -63,6 +74,8 @@ impl Reporter {
         track: Option<&Track>,
         playing: bool,
         position_ms: u32,
+        shuffle: bool,
+        repeat: Repeat,
         now: Instant,
     ) -> Option<Option<Report>> {
         let report = track.and_then(|track| {
@@ -72,6 +85,8 @@ impl Reporter {
                 duration_ms: track.duration_ms,
                 position_ms: position_ms.min(track.duration_ms),
                 playing,
+                shuffle,
+                repeat,
                 album_uri: track
                     .album_ref
                     .as_ref()
@@ -85,6 +100,11 @@ impl Reporter {
         let Some(report) = report else {
             return self.last.take().map(|_| None);
         };
+        // A paused snapshot loaded at startup has never played on this device,
+        // so it must not claim the account's active Spotify Connect slot.
+        if self.last.is_none() && !report.playing {
+            return None;
+        }
         if let Some((previous, at)) = &self.last {
             let expected = if previous.playing {
                 let elapsed = now.saturating_duration_since(*at).as_millis();
@@ -96,6 +116,8 @@ impl Reporter {
             };
             if previous.uri == report.uri
                 && previous.playing == report.playing
+                && previous.shuffle == report.shuffle
+                && previous.repeat == report.repeat
                 && report.position_ms.abs_diff(expected) < SEEK_TOLERANCE_MS
             {
                 return None;
@@ -111,6 +133,7 @@ impl Reporter {
 pub(crate) struct ConnectPresence {
     session_id: String,
     sender: watch::Sender<Option<Report>>,
+    task: tokio::task::JoinHandle<()>,
 }
 
 impl ConnectPresence {
@@ -129,8 +152,12 @@ impl ConnectPresence {
             .map_err(|error| anyhow!("could not listen for Spotify's push channel: {error}"))?;
         let (sender, reports) = watch::channel(None);
         let session_id = session.session_id();
-        tokio::spawn(run(session, connection_ids, reports));
-        Ok(Self { session_id, sender })
+        let task = tokio::spawn(run(session, connection_ids, reports));
+        Ok(Self {
+            session_id,
+            sender,
+            task,
+        })
     }
 
     /// Whether this was started for `session`, and so is still the right one.
@@ -140,6 +167,14 @@ impl ConnectPresence {
 
     pub(crate) fn report(&self, report: Option<Report>) {
         self.sender.send_replace(report);
+    }
+
+    /// Marks the device inactive and deletes it from Spotify before playback
+    /// disconnects, bounded so app shutdown cannot hang.
+    pub(crate) async fn shutdown(self) {
+        let Self { sender, task, .. } = self;
+        drop(sender);
+        let _ = tokio::time::timeout(SHUTDOWN_WAIT, task).await;
     }
 }
 
@@ -162,39 +197,56 @@ struct State {
 
 impl State {
     fn new(session: &Session) -> Self {
+        Self::from_parts(
+            session.device_id().to_owned(),
+            session.client_id(),
+            session.session_id(),
+        )
+    }
+
+    fn from_parts(device_id: String, client_id: String, session_id: String) -> Self {
         let device_info = DeviceInfo {
             can_play: true,
             volume: u32::from(u16::MAX),
             name: "Sonder".to_owned(),
-            device_id: session.device_id().to_owned(),
+            device_id: device_id.clone(),
             device_type: EnumOrUnknown::new(DeviceType::COMPUTER),
             device_software_version: env!("CARGO_PKG_VERSION").to_owned(),
-            client_id: session.client_id(),
+            spirc_version: "3.2.6".to_owned(),
+            client_id,
             capabilities: MessageField::some(Capabilities {
                 can_be_player: true,
+                gaia_eq_connect_id: true,
                 is_observable: true,
-                // Nothing here takes commands from other apps.
-                is_controllable: false,
+                // Spotify marks `is_controllable: false` devices restricted,
+                // which Discord's device lookup skips. Command/transfer flags
+                // stay false because Sonder does not accept remote commands.
+                is_controllable: true,
+                volume_steps: 64,
                 supports_command_request: false,
                 supports_transfer_command: false,
                 supports_set_options_command: false,
                 disable_volume: true,
                 needs_full_player_state: true,
                 supports_gzip_pushes: true,
-                supported_types: vec!["audio/track".to_owned()],
+                supported_types: vec![
+                    "audio/track".to_owned(),
+                    "audio/local".to_owned(),
+                    "audio/episode".to_owned(),
+                ],
                 ..Default::default()
             }),
             ..Default::default()
         };
         Self {
-            device_id: session.device_id().to_owned(),
+            device_id,
             request: PutStateRequest {
                 member_type: EnumOrUnknown::new(MemberType::CONNECT_STATE),
                 put_state_reason: EnumOrUnknown::new(PutStateReason::NEW_DEVICE),
                 device: MessageField::some(Device {
                     device_info: MessageField::some(device_info),
                     player_state: MessageField::some(PlayerState {
-                        session_id: session.session_id(),
+                        session_id,
                         is_system_initiated: true,
                         playback_speed: 1.,
                         play_origin: MessageField::some(PlayOrigin::new()),
@@ -211,7 +263,10 @@ impl State {
     }
 
     fn apply(&mut self, report: &Report) {
-        let now = now_ms();
+        self.apply_at(report, now_ms());
+    }
+
+    fn apply_at(&mut self, report: &Report, now: i64) {
         let started = *self.started_at.get_or_insert(now);
         let player = self
             .request
@@ -219,7 +274,7 @@ impl State {
             .as_mut()
             .and_then(|device| device.player_state.as_mut())
             .expect("the player state is always there");
-        if player.track.uri != report.uri {
+        if player.track.uri != report.uri || player.playback_id.is_empty() {
             // A new song starts a new playback, as it does in Spotify's apps.
             player.playback_id = format!("{:032x}", u128::try_from(now).unwrap_or_default());
             player.queue_revision = format!("{now}");
@@ -246,32 +301,108 @@ impl State {
             device_identifier: self.device_id.clone(),
             ..Default::default()
         });
-        player.position = i64::from(report.position_ms);
+        // Spotify Desktop leaves `position` at 0 and puts the live offset in
+        // `position_as_of_timestamp` (plus `track.metadata["position"]`).
+        player.position = 0;
         player.timestamp = now;
         player.position_as_of_timestamp = i64::from(report.position_ms);
         player.duration = i64::from(report.duration_ms);
-        player.is_playing = report.playing;
+        // In Spotify Connect, `is_playing` means a playback session is active
+        // on this device; active playback is `is_playing && !is_paused`.
+        // Spotify Desktop sends `is_playing = true, is_paused = true` on pause.
+        player.is_playing = true;
         player.is_paused = !report.playing;
         player.is_buffering = false;
         player.playback_speed = if report.playing { 1. } else { 0. };
+        player.options = MessageField::some(ContextPlayerOptions {
+            shuffling_context: report.shuffle,
+            repeating_context: report.repeat == Repeat::All,
+            repeating_track: report.repeat == Repeat::One,
+            playback_speed: Some(1.0),
+            modes: [
+                ("context_enhancement".to_owned(), "NONE".to_owned()),
+                ("jam".to_owned(), "off".to_owned()),
+            ]
+            .into(),
+            ..Default::default()
+        });
+        player.restrictions = MessageField::some(Restrictions {
+            disallow_pausing_reasons: if report.playing {
+                Vec::new()
+            } else {
+                vec!["already_paused".to_owned()]
+            },
+            disallow_resuming_reasons: if report.playing {
+                vec!["not_paused".to_owned()]
+            } else {
+                Vec::new()
+            },
+            disallow_setting_playback_speed_reasons: vec![
+                "not_supported_by_content_type".to_owned(),
+            ],
+            ..Default::default()
+        });
+        let mut metadata = HashMap::from([
+            ("duration".to_owned(), report.duration_ms.to_string()),
+            ("position".to_owned(), report.position_ms.to_string()),
+            ("playback_speed".to_owned(), "1.000000".to_owned()),
+            ("media.type".to_owned(), "audio".to_owned()),
+            ("track_player".to_owned(), "audio".to_owned()),
+            ("provider".to_owned(), "context".to_owned()),
+            ("requested_uri".to_owned(), report.uri.clone()),
+            ("entity_uri".to_owned(), report.uri.clone()),
+            ("is_queued".to_owned(), "false".to_owned()),
+        ]);
+        if !context.is_empty() {
+            metadata.insert("context_uri".to_owned(), context.clone());
+        }
         player.track = MessageField::some(ProvidedTrack {
             uri: report.uri.clone(),
             uid: report.uri.rsplit(':').next().unwrap_or_default().to_owned(),
             provider: "context".to_owned(),
-            album_uri: context.clone(),
+            album_uri: context,
             artist_uri: report.artist_uri.clone().unwrap_or_default(),
-            metadata: [
-                ("entity_uri".to_owned(), report.uri.clone()),
-                ("context_uri".to_owned(), context),
-                ("is_queued".to_owned(), "false".to_owned()),
-            ]
-            .into(),
+            metadata,
             ..Default::default()
         });
         self.request.is_active = true;
         self.request.started_playing_at = u64::try_from(started).unwrap_or_default();
         self.request.has_been_playing_for_ms = u64::try_from(now - started).unwrap_or_default();
         self.request.client_side_timestamp = u64::try_from(now).unwrap_or_default();
+    }
+
+    /// Advances timestamps and playing position before re-announcing on a fresh
+    /// dealer connection so Spotify does not jump back to an old timestamp.
+    fn refresh_timestamps(&mut self, now: i64) {
+        self.request.client_side_timestamp = u64::try_from(now).unwrap_or_default();
+        if !self.request.is_active {
+            return;
+        }
+        if let Some(started) = self.started_at {
+            self.request.has_been_playing_for_ms =
+                u64::try_from(now.saturating_sub(started)).unwrap_or_default();
+        }
+        if let Some(player) = self
+            .request
+            .device
+            .as_mut()
+            .and_then(|device| device.player_state.as_mut())
+        {
+            if player.is_playing && !player.is_paused && player.timestamp > 0 {
+                let elapsed = now.saturating_sub(player.timestamp).max(0);
+                let advanced = player
+                    .position_as_of_timestamp
+                    .saturating_add(elapsed)
+                    .min(player.duration);
+                player.position_as_of_timestamp = advanced;
+                if let Some(track) = player.track.as_mut() {
+                    track
+                        .metadata
+                        .insert("position".to_owned(), advanced.to_string());
+                }
+            }
+            player.timestamp = now;
+        }
     }
 
     async fn send(&mut self, session: &Session, reason: PutStateReason) {
@@ -288,8 +419,26 @@ impl State {
     async fn inactive(&mut self, session: &Session) {
         self.request.is_active = false;
         self.started_at = None;
-        if let Err(error) = session.spclient().put_connect_state_inactive(false).await {
+        if let Some(player) = self
+            .request
+            .device
+            .as_mut()
+            .and_then(|device| device.player_state.as_mut())
+        {
+            player.is_playing = false;
+            player.is_paused = false;
+        }
+        // `notify = true` tells Spotify to broadcast the idle state to other
+        // devices and player-notification listeners (including Discord).
+        if let Err(error) = session.spclient().put_connect_state_inactive(true).await {
             log::debug!("connect state: could not mark the device idle: {error}");
+        }
+    }
+
+    async fn delete(&mut self, session: &Session) {
+        self.inactive(session).await;
+        if let Err(error) = session.spclient().delete_connect_state_request().await {
+            log::debug!("connect state: could not remove the device: {error}");
         }
     }
 }
@@ -318,7 +467,7 @@ async fn run(
         tokio::select! {
             changed = reports.changed() => {
                 if changed.is_err() {
-                    state.inactive(&session).await;
+                    state.delete(&session).await;
                     return;
                 }
                 let report = reports.borrow_and_update().clone();
@@ -334,6 +483,7 @@ async fn run(
                 // The push channel reconnected: the device must be announced again.
                 let Some(Ok(id)) = id else { return };
                 session.set_connection_id(&id);
+                state.refresh_timestamps(now_ms());
                 state.send(&session, PutStateReason::NEW_CONNECTION).await;
             }
         }
@@ -363,6 +513,19 @@ mod tests {
 
     fn spotify(uri: &str) -> Track {
         track(Some(uri), Provider::Spotify)
+    }
+
+    fn sample_report(uri: &str, playing: bool, position_ms: u32) -> Report {
+        Report {
+            uri: uri.to_owned(),
+            duration_ms: 200_000,
+            position_ms,
+            playing,
+            shuffle: false,
+            repeat: Repeat::Off,
+            album_uri: Some("spotify:album:x".to_owned()),
+            artist_uri: Some("spotify:artist:y".to_owned()),
+        }
     }
 
     /// Registers this machine's session as a device, says a song is playing,
@@ -397,6 +560,8 @@ mod tests {
                 duration_ms: 213_573,
                 position_ms: 30_000,
                 playing: true,
+                shuffle: false,
+                repeat: Repeat::Off,
                 album_uri: Some("spotify:album:4xhsdVLg3DGSzUXVHYlO8p".into()),
                 artist_uri: Some("spotify:artist:0gxyHStUsqpMadRV0Di1Qt".into()),
             });
@@ -416,6 +581,8 @@ mod tests {
                         duration_ms: 200_000,
                         position_ms: 0,
                         playing: true,
+                        shuffle: false,
+                        repeat: Repeat::Off,
                         album_uri: None,
                         artist_uri: None,
                     });
@@ -427,6 +594,8 @@ mod tests {
                         duration_ms: 200_000,
                         position_ms: 0,
                         playing: true,
+                        shuffle: false,
+                        repeat: Repeat::Off,
                         album_uri: None,
                         artist_uri: None,
                     });
@@ -442,11 +611,12 @@ mod tests {
                             librespot::protocol::connect::Cluster::parse_from_bytes(&bytes)
                                 .unwrap();
                         println!(
-                            "{reason:?}: ours={} active={} track={} playing={} devices={:?}",
+                            "{reason:?}: ours={} active={} track={} playing={} paused={} devices={:?}",
                             session.device_id(),
                             cluster.active_device_id,
                             cluster.player_state.track.uri,
                             cluster.player_state.is_playing,
+                            cluster.player_state.is_paused,
                             cluster
                                 .device
                                 .iter()
@@ -458,7 +628,7 @@ mod tests {
                 }
                 tokio::time::sleep(Duration::from_secs(2)).await;
             }
-            state.inactive(&session).await;
+            state.delete(&session).await;
         });
     }
 
@@ -467,38 +637,104 @@ mod tests {
         let mut reporter = Reporter::default();
         let start = Instant::now();
         let song = spotify("spotify:track:a");
-        assert!(reporter.next(Some(&song), true, 0, start).is_some());
+        assert!(
+            reporter
+                .next(Some(&song), true, 0, false, Repeat::Off, start)
+                .is_some()
+        );
         // Four seconds of ordinary playback say nothing new.
         let later = start + Duration::from_secs(4);
-        assert_eq!(reporter.next(Some(&song), true, 4_100, later), None);
+        assert_eq!(
+            reporter.next(Some(&song), true, 4_100, false, Repeat::Off, later),
+            None
+        );
         let paused = reporter
-            .next(Some(&song), false, 4_200, later)
+            .next(Some(&song), false, 4_200, false, Repeat::Off, later)
             .expect("a pause is news")
             .expect("still a song");
         assert!(!paused.playing);
         assert_eq!(paused.position_ms, 4_200);
         // A pause stays still, so the clock does not move the expected position.
         let much_later = later + Duration::from_secs(60);
-        assert_eq!(reporter.next(Some(&song), false, 4_200, much_later), None);
+        assert_eq!(
+            reporter.next(Some(&song), false, 4_200, false, Repeat::Off, much_later),
+            None
+        );
     }
 
     #[test]
-    fn a_seek_or_a_different_song_is_sent() {
+    fn an_initial_paused_snapshot_does_not_claim_the_active_device() {
         let mut reporter = Reporter::default();
         let start = Instant::now();
         let song = spotify("spotify:track:a");
-        reporter.next(Some(&song), true, 0, start);
+        assert_eq!(
+            reporter.next(Some(&song), false, 42_000, false, Repeat::Off, start),
+            None
+        );
+        // Once playback starts, both playing and a later pause are reported.
+        assert!(
+            reporter
+                .next(Some(&song), true, 42_000, false, Repeat::Off, start)
+                .is_some()
+        );
+        assert!(
+            reporter
+                .next(
+                    Some(&song),
+                    false,
+                    44_000,
+                    false,
+                    Repeat::Off,
+                    start + Duration::from_secs(2)
+                )
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn a_seek_or_a_different_song_or_option_change_is_sent() {
+        let mut reporter = Reporter::default();
+        let start = Instant::now();
+        let song = spotify("spotify:track:a");
+        reporter.next(Some(&song), true, 0, false, Repeat::Off, start);
         let jumped = reporter
-            .next(Some(&song), true, 90_000, start + Duration::from_secs(1))
+            .next(
+                Some(&song),
+                true,
+                90_000,
+                false,
+                Repeat::Off,
+                start + Duration::from_secs(1),
+            )
             .expect("a seek is news")
             .expect("still a song");
         assert_eq!(jumped.position_ms, 90_000);
+        let shuffled = reporter
+            .next(
+                Some(&song),
+                true,
+                90_500,
+                true,
+                Repeat::Off,
+                start + Duration::from_millis(1_500),
+            )
+            .expect("toggling shuffle is news")
+            .expect("still a song");
+        assert!(shuffled.shuffle);
         let other = spotify("spotify:track:b");
         let changed = reporter
-            .next(Some(&other), true, 0, start + Duration::from_secs(2))
+            .next(
+                Some(&other),
+                true,
+                0,
+                true,
+                Repeat::One,
+                start + Duration::from_secs(2),
+            )
             .expect("a new song is news")
             .expect("a song");
         assert_eq!(changed.uri, "spotify:track:b");
+        assert_eq!(changed.repeat, Repeat::One);
     }
 
     #[test]
@@ -506,12 +742,21 @@ mod tests {
         let mut reporter = Reporter::default();
         let start = Instant::now();
         let song = spotify("spotify:track:a");
-        reporter.next(Some(&song), true, 0, start);
-        assert_eq!(reporter.next(None, false, 0, start), Some(None));
-        assert_eq!(reporter.next(None, false, 0, start), None);
+        reporter.next(Some(&song), true, 0, false, Repeat::Off, start);
+        assert_eq!(
+            reporter.next(None, false, 0, false, Repeat::Off, start),
+            Some(None)
+        );
+        assert_eq!(
+            reporter.next(None, false, 0, false, Repeat::Off, start),
+            None
+        );
         // A song without a Spotify address has nothing to say.
         let nameless = track(None, Provider::Spotify);
-        assert_eq!(reporter.next(Some(&nameless), true, 0, start), None);
+        assert_eq!(
+            reporter.next(Some(&nameless), true, 0, false, Repeat::Off, start),
+            None
+        );
     }
 
     #[test]
@@ -519,7 +764,14 @@ mod tests {
         let mut reporter = Reporter::default();
         let song = spotify("spotify:track:a");
         let report = reporter
-            .next(Some(&song), true, 999_999, Instant::now())
+            .next(
+                Some(&song),
+                true,
+                999_999,
+                false,
+                Repeat::Off,
+                Instant::now(),
+            )
             .unwrap()
             .unwrap();
         assert_eq!(report.position_ms, 200_000);
@@ -538,10 +790,88 @@ mod tests {
             spotify_uri: Some("spotify:artist:y".into()),
         }];
         let report = Reporter::default()
-            .next(Some(&song), true, 0, Instant::now())
+            .next(Some(&song), true, 0, false, Repeat::Off, Instant::now())
             .unwrap()
             .unwrap();
         assert_eq!(report.album_uri.as_deref(), Some("spotify:album:x"));
         assert_eq!(report.artist_uri.as_deref(), Some("spotify:artist:y"));
+    }
+
+    #[test]
+    fn pause_and_play_match_spotify_desktop_connect_flags() {
+        let mut state = State::from_parts("dev".into(), "client".into(), "sess".into());
+        let mut playing = sample_report("spotify:track:a", true, 12_000);
+        playing.shuffle = true;
+        playing.repeat = Repeat::All;
+        state.apply_at(&playing, 1_000);
+
+        let player = state.request.device.player_state.as_ref().unwrap();
+        assert!(player.is_playing);
+        assert!(!player.is_paused);
+        assert!(!player.is_buffering);
+        assert_eq!(player.position, 0);
+        assert_eq!(player.position_as_of_timestamp, 12_000);
+        assert_eq!(player.playback_speed, 1.0);
+        assert!(player.options.shuffling_context);
+        assert!(player.options.repeating_context);
+        assert!(!player.options.repeating_track);
+        assert_eq!(
+            player.restrictions.disallow_resuming_reasons,
+            vec!["not_paused".to_owned()]
+        );
+        assert!(player.restrictions.disallow_pausing_reasons.is_empty());
+        assert_eq!(
+            player.track.metadata.get("position").map(String::as_str),
+            Some("12000")
+        );
+        let first_playback_id = player.playback_id.clone();
+
+        // Pausing keeps `is_playing = true` and flips `is_paused = true`,
+        // matching Spotify Desktop's PlayerState.
+        let paused = sample_report("spotify:track:a", false, 15_000);
+        state.apply_at(&paused, 4_000);
+        let player = state.request.device.player_state.as_ref().unwrap();
+        assert!(player.is_playing);
+        assert!(player.is_paused);
+        assert!(!player.is_buffering);
+        assert_eq!(player.position, 0);
+        assert_eq!(player.position_as_of_timestamp, 15_000);
+        assert_eq!(player.playback_speed, 0.0);
+        assert_eq!(player.playback_id, first_playback_id);
+        assert_eq!(
+            player.restrictions.disallow_pausing_reasons,
+            vec!["already_paused".to_owned()]
+        );
+        assert!(player.restrictions.disallow_resuming_reasons.is_empty());
+
+        // Switching tracks starts a new playback_id.
+        let next = sample_report("spotify:track:b", true, 0);
+        state.apply_at(&next, 5_000);
+        let player = state.request.device.player_state.as_ref().unwrap();
+        assert_ne!(player.playback_id, first_playback_id);
+        assert!(player.is_playing);
+        assert!(!player.is_paused);
+    }
+
+    #[test]
+    fn reconnect_refreshes_timestamps_and_advances_playing_position_only() {
+        let mut state = State::from_parts("dev".into(), "client".into(), "sess".into());
+        state.apply_at(&sample_report("spotify:track:a", true, 10_000), 1_000);
+        state.refresh_timestamps(6_000);
+        let player = state.request.device.player_state.as_ref().unwrap();
+        assert_eq!(player.timestamp, 6_000);
+        assert_eq!(player.position_as_of_timestamp, 15_000);
+        assert_eq!(state.request.client_side_timestamp, 6_000);
+        assert_eq!(
+            player.track.metadata.get("position").map(String::as_str),
+            Some("15000")
+        );
+
+        // When paused, reconnecting updates timestamps without moving position.
+        state.apply_at(&sample_report("spotify:track:a", false, 15_000), 7_000);
+        state.refresh_timestamps(20_000);
+        let player = state.request.device.player_state.as_ref().unwrap();
+        assert_eq!(player.timestamp, 20_000);
+        assert_eq!(player.position_as_of_timestamp, 15_000);
     }
 }

@@ -344,10 +344,17 @@ impl AppServices {
             .now_playing()
             .filter(|_| self.preferences.share_with_spotify)
             .filter(|track| !track.is_local() || self.preferences.share_local_with_spotify);
+        // Wait out track switches and loading so Spotify sees one clean song
+        // change instead of a burst of paused states before audio starts.
+        if track.is_some() && player.transitioning() {
+            return;
+        }
         if let Some(report) = self.spotify_report.next(
             track,
             playing,
             player.position_ms(now),
+            player.shuffle(),
+            player.repeat(),
             std::time::Instant::now(),
         ) {
             backend

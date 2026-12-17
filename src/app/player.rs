@@ -33,6 +33,8 @@ pub(super) struct Player {
     shuffle: bool,
     repeat: model::Repeat,
     loading: bool,
+    /// True after a track ends naturally until the next song starts or the queue stops.
+    track_ending: bool,
     /// Position and play state to reapply once a reconnected player is ready.
     restore: Option<(u32, bool)>,
     /// The current track still owes a history entry once it plays.
@@ -66,6 +68,7 @@ impl Player {
             shuffle: false,
             repeat: model::Repeat::Off,
             loading: false,
+            track_ending: false,
             restore: None,
             history_pending: false,
             clock: playback_clock::PlaybackClock::new(now),
@@ -136,6 +139,12 @@ impl Player {
     #[cfg(test)]
     pub(super) fn loading(&self) -> bool {
         self.loading
+    }
+
+    /// True while switching songs, loading audio, or advancing from a finished
+    /// track, so external presence reports wait for the settled state.
+    pub(super) fn transitioning(&self) -> bool {
+        self.loading || self.track_ending
     }
 
     /// Where playback has reached, extrapolated between backend reports.
@@ -228,6 +237,7 @@ impl Player {
         ) {
             self.set_playback(playing, cx);
             self.loading = playing;
+            self.track_ending = false;
         }
         cx.notify();
     }
@@ -525,6 +535,7 @@ impl Player {
         self.context = Arc::default();
         self.set_playback(false, cx);
         self.loading = false;
+        self.track_ending = false;
         self.restore = None;
         self.history_pending = false;
         self.clock.reset(0, cx.background_executor().now());
@@ -563,6 +574,7 @@ impl Player {
             BackendEvent::PlaybackConnectFailed(detail) => {
                 self.connect_failed = true;
                 self.loading = false;
+                self.track_ending = false;
                 self.error = Some("Spotify playback isn’t connected".into());
                 self.problem = Some(PlaybackProblem::NotConnected {
                     detail: detail.into(),
@@ -575,6 +587,7 @@ impl Player {
                 self.error = Some("Spotify won’t stream to this account".into());
                 self.problem = Some(PlaybackProblem::AccountRefused);
                 self.loading = false;
+                self.track_ending = false;
                 if self.playing || self.now_playing.is_some() {
                     self.set_playback(false, cx);
                     // The player would otherwise spend seconds on a song it
@@ -598,6 +611,7 @@ impl Player {
                     });
                 } else {
                     self.loading = false;
+                    self.track_ending = false;
                 }
             }
             BackendEvent::PlaybackRestored {
@@ -609,15 +623,18 @@ impl Player {
                 self.saved_position_ms = position_ms;
                 self.set_playback(playing, cx);
                 self.loading = false;
+                self.track_ending = false;
                 self.restore = None;
             }
             BackendEvent::PlaybackSettled => {
                 self.loading = false;
+                self.track_ending = false;
                 self.restore = None;
             }
             BackendEvent::QueueEnded => {
                 self.set_playback(false, cx);
                 self.loading = false;
+                self.track_ending = false;
                 // A full bar with an armed Play button would lie: Play
                 // starts this track over (or from wherever the seeker goes).
                 self.clock.reset(0, cx.background_executor().now());
@@ -627,6 +644,7 @@ impl Player {
                 if self.restore.is_none() && self.live_track_matches(&spotify_uri) {
                     self.set_playback(true, cx);
                     self.loading = false;
+                    self.track_ending = false;
                     self.failures_in_a_row = 0;
                     self.gave_up = false;
                     // A song that plays answers whatever the menu last said.
@@ -643,6 +661,7 @@ impl Player {
                 if self.restore.is_none() && self.live_track_matches(&spotify_uri) {
                     self.set_playback(false, cx);
                     self.loading = false;
+                    self.track_ending = false;
                     if self.clock.anchor_ms() != self.saved_position_ms {
                         let position_ms = self.clock.anchor_ms();
                         self.backend.send(BackendCommand::SavePlaybackPosition {
@@ -657,6 +676,7 @@ impl Player {
                 if self.restore.is_none() && self.live_track_matches(&spotify_uri) {
                     self.set_playback(false, cx);
                     self.loading = false;
+                    self.track_ending = true;
                     // Not a press of Next: repeat one plays the song again.
                     self.backend.send(BackendCommand::TrackEnded);
                 }
@@ -689,6 +709,7 @@ impl Player {
                 self.saved_position_ms = position_ms;
                 self.set_playback(false, cx);
                 self.loading = false;
+                self.track_ending = false;
                 self.history_pending = true;
             }
             BackendEvent::PlaybackContext { current, next } => {
@@ -698,6 +719,7 @@ impl Player {
                 self.adopt_context(current, next);
                 if changed {
                     self.loading = true;
+                    self.track_ending = false;
                     self.history_pending = true;
                     self.clock.reset(0, cx.background_executor().now());
                     self.saved_position_ms = 0;
@@ -714,6 +736,7 @@ impl Player {
                     // would only fail every song the same way.
                     self.set_playback(false, cx);
                     self.loading = false;
+                    self.track_ending = false;
                     if self.problem.is_none() {
                         self.problem = Some(PlaybackProblem::NotConnected {
                             detail: error.clone().into(),
@@ -730,10 +753,13 @@ impl Player {
                     let account_refused = self.problem == Some(PlaybackProblem::AccountRefused);
                     if account_refused {
                         // The dialog says why; nothing else would play either.
+                        self.track_ending = false;
                     } else if self.failures_in_a_row >= FAILURES_BEFORE_STOPPING {
                         self.failures_in_a_row = 0;
                         self.gave_up = true;
+                        self.track_ending = false;
                     } else {
+                        self.track_ending = true;
                         self.backend.send(BackendCommand::Next);
                     }
                 }
