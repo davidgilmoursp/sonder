@@ -737,6 +737,123 @@ fn album_release_key(album: &model::Album) -> Option<(u16, u8, u8)> {
 /// Popular songs shown before "Show more".
 const POPULAR_COLLAPSED: usize = 5;
 
+/// Which of an artist's release shelves is showing.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) enum ReleaseTab {
+    #[default]
+    Popular,
+    Albums,
+    Singles,
+    Compilations,
+}
+
+impl ReleaseTab {
+    const ALL: [Self; 4] = [
+        Self::Popular,
+        Self::Albums,
+        Self::Singles,
+        Self::Compilations,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Popular => "Popular releases",
+            Self::Albums => "Albums",
+            Self::Singles => "Singles and EPs",
+            Self::Compilations => "Compilations",
+        }
+    }
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::Popular => "artist-tab-popular",
+            Self::Albums => "artist-tab-albums",
+            Self::Singles => "artist-tab-singles",
+            Self::Compilations => "artist-tab-compilations",
+        }
+    }
+
+    fn shelf(self, shelves: &model::ArtistReleases) -> &[model::Release] {
+        match self {
+            Self::Popular => &shelves.popular,
+            Self::Albums => &shelves.albums,
+            Self::Singles => &shelves.singles,
+            Self::Compilations => &shelves.compilations,
+        }
+    }
+}
+
+/// An artist's releases the way Spotify's apps list them: a few shelves, and
+/// "Show all" for every release, newest first. Present only when Spotify
+/// answered the overview; the page keeps its plain release grid otherwise.
+#[derive(Default)]
+struct ReleaseView {
+    shelves: Option<model::ArtistReleases>,
+    tab: ReleaseTab,
+    show_all: bool,
+    all: Vec<model::Release>,
+    next_offset: Option<u32>,
+    total: u32,
+    /// The first page has been asked for.
+    started: bool,
+    error: Option<SharedString>,
+    request: Option<gpui_kit::Task<()>>,
+    /// How many rows and whether a footer the "Show all" list holds, so a
+    /// change is spliced in instead of resetting the scroll position.
+    listed: (usize, bool),
+    guessed_at: Pixels,
+}
+
+impl ReleaseView {
+    /// The first shelf with something on it.
+    fn first_tab(shelves: &model::ArtistReleases) -> ReleaseTab {
+        ReleaseTab::ALL
+            .into_iter()
+            .find(|tab| !tab.shelf(shelves).is_empty())
+            .unwrap_or_default()
+    }
+
+    /// Whether the end of the list has something to show: more on its way, a
+    /// page being fetched, or a failure to retry.
+    fn has_footer(&self) -> bool {
+        self.next_offset.is_some()
+            || self.request.is_some()
+            || self.error.is_some()
+            || !self.started
+    }
+}
+
+/// A release's one line under its name: "Album · 2024 · 12 songs".
+fn release_detail(release: &model::Release) -> String {
+    let mut parts = vec![release.label().to_owned()];
+    if let Some(year) = release
+        .album
+        .release_date
+        .as_deref()
+        .and_then(|date| date.get(..4))
+    {
+        parts.push(year.to_owned());
+    }
+    if let Some(count) = release.album.track_count {
+        parts.push(if count == 1 {
+            "1 song".to_owned()
+        } else {
+            format!("{count} songs")
+        });
+    }
+    parts.join(" · ")
+}
+
+/// The reference a release opens.
+fn release_ref(release: &model::Release) -> model::AlbumRef {
+    model::AlbumRef {
+        name: release.album.name.clone(),
+        source_id: Some(release.album.source_id.clone()),
+        spotify_uri: release.album.spotify_uri.clone(),
+        artwork_url: release.album.artwork_url.clone(),
+    }
+}
+
 pub(super) struct ArtistPage {
     backend: BackendHandle,
     reference: Option<model::ArtistRef>,
@@ -754,7 +871,9 @@ pub(super) struct ArtistPage {
     album_error: Option<SharedString>,
     album_request: Option<gpui_kit::Task<()>>,
     content_state: gpui_kit::ListState,
-    content_layout: Option<(usize, usize, usize, Pixels, bool, bool)>,
+    releases: ReleaseView,
+    all_state: gpui_kit::ListState,
+    content_layout: Option<(usize, usize, usize, Pixels, bool, bool, bool)>,
     content_columns: usize,
     content_guessed_at: Pixels,
     pending_album_anchor: Option<gpui_kit::ListOffset>,
@@ -878,6 +997,8 @@ impl ArtistPage {
             album_error: None,
             album_request: None,
             content_state,
+            releases: ReleaseView::default(),
+            all_state: gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, px(256.)),
             header_motion,
             content_layout: None,
             content_columns: 1,
@@ -899,6 +1020,26 @@ impl ArtistPage {
     #[cfg(test)]
     pub(super) fn fixture_monthly_listeners(&mut self, listeners: u64, cx: &mut Context<Self>) {
         self.set_monthly_listeners(Some(listeners), cx);
+    }
+
+    /// Puts Spotify's shelves, and optionally the "Show all" list, on the page
+    /// without asking, for screenshots.
+    #[cfg(test)]
+    pub(super) fn fixture_releases(
+        &mut self,
+        shelves: model::ArtistReleases,
+        all: Option<Vec<model::Release>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_release_shelves(Some(shelves), cx);
+        if let Some(all) = all {
+            self.releases.total = 120;
+            self.releases.next_offset = Some(all.len() as u32);
+            self.releases.all = all;
+            self.releases.started = true;
+            self.releases.show_all = true;
+            cx.notify();
+        }
     }
 
     /// Shows the artist's monthly listeners under their name.
@@ -934,6 +1075,7 @@ impl ArtistPage {
                         page.track_list
                             .update(cx, |list, cx| list.set_plays(overview.plays, cx));
                         page.set_monthly_listeners(overview.monthly_listeners, cx);
+                        page.set_release_shelves(overview.releases, cx);
                     }
                     Err(error) => log::debug!("artist: no monthly listeners: {error}"),
                 }
@@ -958,6 +1100,8 @@ impl ArtistPage {
             .and_then(|artist| artist.source_id.as_deref())
             == Some(source_id.as_str());
         let retrying_failure = same_artist && self.error.is_some();
+        // Opening an artist shows their page, not a list left open before.
+        self.releases.show_all = false;
         let loading = self.request.is_some();
         let should_refresh = !same_artist || (!loading && !catalog_data_is_fresh(self.loaded_at));
         self.reference = Some(artist);
@@ -995,6 +1139,8 @@ impl ArtistPage {
             });
             self.monthly_listeners = None;
             self.listeners_request = None;
+            self.releases = ReleaseView::default();
+            self.all_state.reset(0);
         } else if retrying_failure {
             self.loaded = false;
         }
@@ -1055,6 +1201,8 @@ impl ArtistPage {
         self.content_layout = None;
         self.content_state.reset(0);
         self.pending_album_anchor = None;
+        self.releases = ReleaseView::default();
+        self.all_state.reset(0);
         self.reference = None;
         self.artist = None;
         self.tracks = Arc::default();
@@ -1170,6 +1318,481 @@ impl ArtistPage {
             });
         }));
         cx.notify();
+    }
+
+    /// Takes in the shelves Spotify listed for the artist, or goes back to the
+    /// plain release grid when it listed none.
+    fn set_release_shelves(
+        &mut self,
+        shelves: Option<model::ArtistReleases>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.releases.shelves == shelves {
+            return;
+        }
+        if let Some(shelves) = &shelves {
+            // Keep a shelf the listener chose while it still has releases.
+            if self.releases.shelves.is_none()
+                || ReleaseView::first_tab(shelves) != self.releases.tab
+                    && self.releases.tab.shelf(shelves).is_empty()
+            {
+                self.releases.tab = ReleaseView::first_tab(shelves);
+            }
+        } else {
+            self.releases.show_all = false;
+        }
+        self.releases.shelves = shelves;
+        cx.notify();
+    }
+
+    fn select_release_tab(&mut self, tab: ReleaseTab, cx: &mut Context<Self>) {
+        if self.releases.tab != tab {
+            self.releases.tab = tab;
+            cx.notify();
+        }
+    }
+
+    fn open_all_releases(&mut self, cx: &mut Context<Self>) {
+        self.releases.show_all = true;
+        // From the top, measured afresh.
+        self.releases.listed = (0, false);
+        self.releases.guessed_at = px(0.);
+        self.all_state.reset(0);
+        if !self.releases.started {
+            self.load_more_releases(cx);
+        }
+        cx.notify();
+    }
+
+    fn close_all_releases(&mut self, cx: &mut Context<Self>) {
+        self.releases.show_all = false;
+        cx.notify();
+    }
+
+    /// Asks for the next page of "Show all", one at a time. A failure keeps
+    /// what is listed and offers a retry.
+    fn load_more_releases(&mut self, cx: &mut Context<Self>) {
+        let Some(source_id) = self
+            .reference
+            .as_ref()
+            .and_then(|artist| artist.source_id.clone())
+        else {
+            return;
+        };
+        if self.releases.request.is_some()
+            || (self.releases.started
+                && self.releases.next_offset.is_none()
+                && self.releases.error.is_none())
+        {
+            return;
+        }
+        let offset = self.releases.next_offset.unwrap_or(0);
+        self.releases.started = true;
+        self.releases.error = None;
+        let reply = request(&self.backend, {
+            let source_id = source_id.clone();
+            move |respond| BackendCommand::LoadArtistReleases {
+                source_id,
+                offset,
+                respond,
+            }
+        });
+        self.releases.request = Some(cx.spawn(async move |this, cx| {
+            let result = reply.await;
+            let _ = this.update(cx, |page, cx| {
+                if page
+                    .reference
+                    .as_ref()
+                    .and_then(|artist| artist.source_id.as_deref())
+                    != Some(source_id.as_str())
+                {
+                    return;
+                }
+                page.releases.request = None;
+                match result {
+                    Ok(next) => {
+                        page.releases.all.extend(next.releases);
+                        page.releases.next_offset = next.next_offset;
+                        page.releases.total = next.total;
+                    }
+                    Err(error) => page.releases.error = Some(error),
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// One release as a card, for a shelf.
+    fn release_card(
+        &self,
+        release: &model::Release,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let palette = appearance::Appearance::palette(cx);
+        let target = release_ref(release);
+        let year = release
+            .album
+            .release_date
+            .as_deref()
+            .and_then(|date| date.get(..4))
+            .map_or_else(
+                || release.label().to_owned(),
+                |year| format!("{year} · {}", release.label()),
+            );
+        components::button(palette, ("artist-release", index))
+            .test_support()
+            .w(tokens::ALBUM_CARD_ARTWORK.size + Rems(1.))
+            .flex_none()
+            .min_w_0()
+            .h(tokens::ALBUM_CARD_HEIGHT)
+            .p_2()
+            .flex_col()
+            .items_center()
+            .justify_start()
+            .rounded_2xl()
+            .hover(|style| style.bg(rgb(palette.surface_hover)))
+            .child(
+                div()
+                    .w(tokens::ALBUM_CARD_ARTWORK.size)
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap_2p5()
+                    .child(components::artwork(
+                        palette,
+                        &self.image_cache,
+                        release.album.artwork_url.as_deref(),
+                        tokens::ALBUM_CARD_ARTWORK,
+                        CadenceIcon::MusicNote,
+                    ))
+                    .child(
+                        div()
+                            .w_full()
+                            .truncate()
+                            .text_sm()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .text_color(rgb(palette.text_primary))
+                            .child(release.album.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .truncate()
+                            .text_xs()
+                            .text_color(rgb(palette.text_muted))
+                            .child(year),
+                    ),
+            )
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.emit(PageEvent::OpenAlbum(target.clone()));
+            }))
+            .into_any_element()
+    }
+
+    /// "Discography", its shelves' names and "Show all".
+    fn shelf_heading(&self, shelves: &model::ArtistReleases, cx: &mut Context<Self>) -> AnyElement {
+        let palette = appearance::Appearance::palette(cx);
+        let selected = self.releases.tab;
+        let chips = ReleaseTab::ALL
+            .into_iter()
+            .filter(|tab| !tab.shelf(shelves).is_empty())
+            .map(|tab| {
+                components::pill(palette, tab.id(), tab.label(), tab == selected)
+                    .test_support()
+                    .aria_selected(tab == selected)
+                    .on_click(cx.listener(move |this, _, _, cx| this.select_release_tab(tab, cx)))
+            });
+        div()
+            .px_8()
+            .w_full()
+            .pt_6()
+            .pb_3()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .id("artist-discography-heading")
+                            .test_support()
+                            .text_xl()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .text_color(rgb(palette.text_primary))
+                            .child("Discography"),
+                    )
+                    .child(
+                        components::button(palette, "artist-show-all")
+                            .test_support()
+                            .h_8()
+                            .px_3()
+                            .rounded_lg()
+                            .text_sm()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .text_color(rgb(palette.text_muted))
+                            .hover(|style| {
+                                style
+                                    .bg(rgb(palette.surface_hover))
+                                    .text_color(rgb(palette.text_primary))
+                            })
+                            .child("Show all")
+                            .on_click(cx.listener(|this, _, _, cx| this.open_all_releases(cx))),
+                    ),
+            )
+            .child(div().flex().flex_wrap().gap_2().children(chips))
+            .into_any_element()
+    }
+
+    /// The row of cards under the shelf's name: as many as fit.
+    fn shelf_row(
+        &self,
+        shelves: &model::ArtistReleases,
+        columns: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut cards = div()
+            .px_8()
+            .h(tokens::ALBUM_CARD_HEIGHT + Rems(0.5))
+            .w_full()
+            .flex()
+            .items_start()
+            .gap_2();
+        for (index, release) in self
+            .releases
+            .tab
+            .shelf(shelves)
+            .iter()
+            .take(columns)
+            .enumerate()
+        {
+            cards = cards.child(self.release_card(release, index, cx));
+        }
+        cards.into_any_element()
+    }
+
+    /// The "Show all" page: every release, newest first, one to a row.
+    fn all_header(&self, cx: &mut Context<Self>) -> AnyElement {
+        let palette = appearance::Appearance::palette(cx);
+        {
+            let name = self.reference.as_ref().map_or_else(
+                || SharedString::from("Artist"),
+                |artist| artist.name.clone(),
+            );
+            let detail = if self.releases.total > 0 {
+                format!(
+                    "{} releases · newest first",
+                    profile::thousands(u64::from(self.releases.total))
+                )
+            } else {
+                "Newest first".to_owned()
+            };
+            div()
+                .w_full()
+                .px_8()
+                .pt(tokens::TOOLBAR_HEIGHT + Rems(1.))
+                .pb_4()
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap_2()
+                .child(
+                    components::button(palette, "artist-releases-back")
+                        .test_support()
+                        .h_8()
+                        .pl_1()
+                        .pr_3()
+                        .gap_1()
+                        .rounded_lg()
+                        .text_sm()
+                        .text_color(rgb(palette.text_muted))
+                        .hover(|style| {
+                            style
+                                .bg(rgb(palette.surface_hover))
+                                .text_color(rgb(palette.text_primary))
+                        })
+                        .child(components::icon(
+                            CadenceIcon::ChevronLeft,
+                            Rems(1.),
+                            palette.text_muted,
+                        ))
+                        .child(name)
+                        .on_click(cx.listener(|this, _, _, cx| this.close_all_releases(cx))),
+                )
+                .child(
+                    components::page_title(palette, "Discography")
+                        .font_weight(gpui_kit::FontWeight::BOLD),
+                )
+                .child(components::page_detail(palette, detail))
+                .into_any_element()
+        }
+    }
+
+    fn all_item(&mut self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let palette = appearance::Appearance::palette(cx);
+        if let Some(release) = self.releases.all.get(index).cloned() {
+            let target = release_ref(&release);
+            return div()
+                .w_full()
+                .px_8()
+                .h(tokens::RELEASE_ROW_HEIGHT)
+                .child(
+                    components::button(palette, ("release-row", index))
+                        .test_support()
+                        .size_full()
+                        .px_3()
+                        .gap_3()
+                        .justify_start()
+                        .rounded_xl()
+                        .hover(|style| style.bg(rgb(palette.surface_hover)))
+                        .child(components::artwork(
+                            palette,
+                            &self.image_cache,
+                            release
+                                .thumb_url
+                                .as_deref()
+                                .or(release.album.artwork_url.as_deref()),
+                            tokens::RELEASE_ROW_ARTWORK,
+                            CadenceIcon::MusicNote,
+                        ))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .items_start()
+                                .gap_0p5()
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .truncate()
+                                        .text_sm()
+                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(palette.text_primary))
+                                        .child(release.album.name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .truncate()
+                                        .text_xs()
+                                        .text_color(rgb(palette.text_muted))
+                                        .child(release_detail(&release)),
+                                ),
+                        )
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(PageEvent::OpenAlbum(target.clone()));
+                        })),
+                )
+                .into_any_element();
+        }
+        self.releases_footer(cx)
+    }
+
+    /// The end of "Show all": a loading line, a failure with Retry, or the
+    /// trigger that asks for the next page as it scrolls into view.
+    fn releases_footer(&self, cx: &mut Context<Self>) -> AnyElement {
+        let palette = appearance::Appearance::palette(cx);
+        let error = self.releases.error.clone();
+        let loading =
+            self.releases.request.is_some() || (!self.releases.started && error.is_none());
+        div()
+            .id("artist-releases-footer")
+            .test_support()
+            .relative()
+            .w_full()
+            .h(tokens::RELEASE_ROW_HEIGHT * 2.)
+            .px_8()
+            .flex()
+            .items_center()
+            .gap_3()
+            .when(loading, |footer| {
+                footer.child(components::page_detail(palette, "Loading releases…"))
+            })
+            .when(error.is_some() && !loading, |footer| {
+                footer
+                    .child(components::page_detail(
+                        palette,
+                        "Couldn't load the releases",
+                    ))
+                    .child(
+                        components::button(palette, "artist-releases-retry")
+                            .test_support()
+                            .h_10()
+                            .px_3()
+                            .rounded_lg()
+                            .text_color(rgb(palette.text_primary))
+                            .hover(|style| style.bg(rgb(palette.surface_hover)))
+                            .child("Retry")
+                            .on_click(cx.listener(|this, _, _, cx| this.load_more_releases(cx))),
+                    )
+            })
+            .child(
+                gpui_kit::canvas(
+                    {
+                        let page = cx.weak_entity();
+                        move |bounds, window, cx| {
+                            // Only a footer actually in view asks for the next page.
+                            if !bounds.intersects(&window.content_mask().bounds) {
+                                return;
+                            }
+                            let ready = page
+                                .read_with(cx, |page, _| {
+                                    page.releases.show_all
+                                        && page.releases.request.is_none()
+                                        && page.releases.error.is_none()
+                                        && (page.releases.next_offset.is_some()
+                                            || !page.releases.started)
+                                })
+                                .unwrap_or(false);
+                            if ready {
+                                let page = page.clone();
+                                cx.defer(move |cx| {
+                                    let _ = page.update(cx, |page, cx| {
+                                        if page.releases.show_all {
+                                            page.load_more_releases(cx);
+                                        }
+                                    });
+                                });
+                            }
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0()
+                .size_full(),
+            )
+            .into_any_element()
+    }
+
+    /// Keeps the "Show all" list's item count in step with what is loaded.
+    fn sync_all_state(&mut self, window: &Window) {
+        let rows = self.releases.all.len();
+        let footer = self.releases.has_footer();
+        let (old_rows, old_footer) = self.releases.listed;
+        let count = rows + usize::from(footer);
+        if self.all_state.item_count() == 0 {
+            self.all_state.reset(count);
+        } else if (old_rows, old_footer) != (rows, footer) {
+            let previous = old_rows + usize::from(old_footer);
+            self.all_state.splice(old_rows..previous, count - old_rows);
+        }
+        self.releases.listed = (rows, footer);
+        let width = self.all_state.viewport_bounds().size.width;
+        if width > px(0.) && width != self.releases.guessed_at {
+            let _ = self
+                .all_state
+                .clone()
+                .with_uniform_item_height(tokens::RELEASE_ROW_HEIGHT.to_pixels(window.rem_size()));
+            self.releases.guessed_at = width;
+        }
     }
 
     fn discography_footer(&self, columns: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -1344,6 +1967,15 @@ impl ArtistPage {
                 .text_color(rgb(appearance::Appearance::palette(cx).text_primary))
                 .child(title)
         };
+        if let Some(shelves) = self.releases.shelves.take() {
+            let element = if index == 1 {
+                self.shelf_heading(&shelves, cx)
+            } else {
+                self.shelf_row(&shelves, columns, cx)
+            };
+            self.releases.shelves = Some(shelves);
+            return element;
+        }
         if index == 1 {
             return div()
                 .px_8()
@@ -2791,16 +3423,22 @@ impl Render for ArtistPage {
         // Identity is synchronized on navigation/replies, not copied during
         // every page repaint. The overlay owns its finite motion independently.
         let columns = self.content_columns;
+        // With Spotify's shelves the page is its header, a heading with chips
+        // and one row of cards; the release grid and its paging are not used.
+        let shelved = self.releases.shelves.is_some();
         let layout = (
             self.tracks.len(),
-            self.albums.len(),
+            if shelved { 0 } else { self.albums.len() },
             columns,
             window.rem_size(),
             self.loaded && self.error.is_none(),
-            self.next_album_offset.is_some(),
+            !shelved && self.next_album_offset.is_some(),
+            shelved,
         );
         if self.content_layout != Some(layout) {
-            let count = if layout.4 {
+            let count = if layout.4 && shelved {
+                3
+            } else if layout.4 {
                 2 + self.albums.len().div_ceil(columns) + usize::from(layout.5)
             } else {
                 2
@@ -2818,7 +3456,15 @@ impl Render for ArtistPage {
                 anchor.item_ix = anchor.item_ix.min(count.saturating_sub(1));
                 anchor.offset_in_item = anchor.offset_in_item / old.3 * layout.3;
                 let previous_count = self.content_state.item_count();
-                if old.0 == layout.0 && old.2 == layout.2 && old.3 == layout.3 && old.1 <= layout.1
+                if old.6 != layout.6 || layout.6 {
+                    if previous_count != count {
+                        self.content_state.splice(2..previous_count, count - 2);
+                    }
+                    self.content_state.remeasure();
+                } else if old.0 == layout.0
+                    && old.2 == layout.2
+                    && old.3 == layout.3
+                    && old.1 <= layout.1
                 {
                     // Appending pages preserves measured album rows. Only the
                     // old footer becomes new rows/a new footer; no full-grid walk.
@@ -2868,6 +3514,29 @@ impl Render for ArtistPage {
                 cx,
             )
         });
+        if self.releases.show_all && shelved {
+            self.sync_all_state(window);
+            let list = gpui_kit::list(
+                self.all_state.clone(),
+                cx.processor(|this, index, _, cx| this.all_item(index, cx)),
+            )
+            .flex_1()
+            .min_h_0();
+            return div()
+                .id("artist-all-releases")
+                .test_support()
+                .relative()
+                .size_full()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .bg(rgb(palette.surface))
+                .text_color(rgb(palette.text))
+                .child(self.all_header(cx))
+                .child(list)
+                .child(components::scrollbar(&self.all_state))
+                .into_any_element();
+        }
         let content = gpui_kit::list(
             self.content_state.clone(),
             cx.processor(move |this, index, window, cx| {
@@ -2968,6 +3637,7 @@ impl Render for ArtistPage {
             )
             .child(self.header_motion.clone())
             .child(components::scrollbar(&self.content_state))
+            .into_any_element()
     }
 }
 
@@ -3561,7 +4231,7 @@ mod retained_page_tests {
                         .collect::<Vec<_>>(),
                     ["date-2", "date-1", "date-0"]
                 );
-                page.content_layout = Some((0, 3, 1, px(16.), true, true));
+                page.content_layout = Some((0, 3, 1, px(16.), true, true, false));
                 page.content_state.reset(6);
                 page.content_state.scroll_to(gpui_kit::ListOffset {
                     item_ix: 3,

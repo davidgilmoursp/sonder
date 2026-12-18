@@ -447,6 +447,13 @@ pub enum BackendCommand {
         source_id: String,
         respond: Reply<crate::model::ArtistOverview>,
     },
+    /// One page of every release of an artist, newest first, as Spotify's
+    /// own "Show all" lists them.
+    LoadArtistReleases {
+        source_id: String,
+        offset: u32,
+        respond: Reply<crate::model::ReleasePage>,
+    },
     /// The plays of every song on an album, when Spotify says.
     LoadAlbumPlays {
         source_id: String,
@@ -1641,6 +1648,16 @@ impl Worker {
             BackendCommand::LoadAlbumPlays { source_id, respond } => {
                 let session = self.playback_session();
                 self.catalog.album_plays(session, source_id, respond);
+                Ok(())
+            }
+            BackendCommand::LoadArtistReleases {
+                source_id,
+                offset,
+                respond,
+            } => {
+                let session = self.playback_session();
+                self.catalog
+                    .artist_releases(session, source_id, offset, respond);
                 Ok(())
             }
             BackendCommand::LoadArtist { source_id, respond } => {
@@ -3492,6 +3509,7 @@ struct CatalogFetches {
     playlist: Option<tokio::task::JoinHandle<()>>,
     artist: Option<tokio::task::JoinHandle<()>>,
     artist_listeners: Option<tokio::task::JoinHandle<()>>,
+    artist_releases: Option<tokio::task::JoinHandle<()>>,
     album_plays: Option<tokio::task::JoinHandle<()>>,
     artist_albums: Option<tokio::task::JoinHandle<()>>,
     album: Option<tokio::task::JoinHandle<()>>,
@@ -3918,6 +3936,26 @@ impl CatalogFetches {
         );
     }
 
+    fn artist_releases(
+        &mut self,
+        session: Option<librespot::core::session::Session>,
+        source_id: String,
+        offset: u32,
+        respond: Reply<crate::model::ReleasePage>,
+    ) {
+        // A newer page replaces one still on its way: the page asks for one at
+        // a time, and leaving the artist drops the reply.
+        Self::start(
+            &mut self.artist_releases,
+            respond,
+            "artist releases request",
+            async move {
+                let session = session.ok_or(crate::made_for_you::PlaybackNotConnected)?;
+                crate::discography::all(&session, &source_id, offset).await
+            },
+        );
+    }
+
     fn album_plays(
         &mut self,
         session: Option<librespot::core::session::Session>,
@@ -4038,6 +4076,7 @@ impl CatalogFetches {
         abort_task(&mut self.playlist);
         abort_task(&mut self.artist);
         abort_task(&mut self.artist_listeners);
+        abort_task(&mut self.artist_releases);
         abort_task(&mut self.album_plays);
         abort_task(&mut self.artist_albums);
         abort_task(&mut self.album);

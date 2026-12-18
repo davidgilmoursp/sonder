@@ -7,6 +7,7 @@ mod credential_worker;
 mod credits;
 #[cfg(target_os = "windows")]
 mod diagnostics;
+mod discography;
 pub mod equalizer;
 pub(crate) mod lastfm;
 pub mod lifecycle;

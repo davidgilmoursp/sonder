@@ -43,7 +43,12 @@ fn remembered_albums() -> &'static Mutex<RememberedAlbums> {
 }
 
 /// One persisted query through the session, as the answer's JSON.
-async fn query(session: &Session, name: &str, hash: &str, variables: Value) -> Result<Value> {
+pub(crate) async fn query(
+    session: &Session,
+    name: &str,
+    hash: &str,
+    variables: Value,
+) -> Result<Value> {
     crate::made_for_you::wait_until_ready(session).await?;
     let (token, client_token) = crate::made_for_you::private_tokens(session).await?;
     let query = json!({
@@ -98,6 +103,7 @@ pub(crate) async fn overview(session: &Session, source_id: &str) -> Result<Artis
     let found = ArtistOverview {
         monthly_listeners: listeners_in(&body),
         plays: plays_in(&body, "/data/artistUnion/discography/topTracks/items"),
+        releases: crate::discography::shelves_in(&body),
     };
     let mut kept = remembered().lock().unwrap_or_else(|lock| lock.into_inner());
     if kept.len() >= KEPT_ARTISTS {
@@ -191,6 +197,31 @@ mod tests {
             let body = crate::made_for_you::client().unwrap().post(ENDPOINT).bearer_auth(&token).header("client-token", client_token).header("content-type","application/json").body(query.to_string()).send().await.unwrap().bytes().await.unwrap().to_vec();
             let body: Value = serde_json::from_slice(&body).unwrap();
             std::fs::write(std::env::var("SONDER_PROBE_OUT").unwrap_or_else(|_| "probe.json".into()), serde_json::to_string_pretty(&body).unwrap()).unwrap();
+        });
+    }
+
+    #[test]
+    #[ignore = "needs a signed-in Sonder on this machine and the network"]
+    fn probe_discography_all() {
+        let id = std::env::var("SONDER_PROBE_ARTIST")
+            .unwrap_or_else(|_| "4gzpq5DPGxSnKTe4SA8HAU".into());
+        let order = std::env::var("SONDER_PROBE_ORDER").unwrap_or_else(|_| "DATE_DESC".into());
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let playback = crate::playback::BuiltIn::reconnect().await.unwrap();
+            let session = playback.session_for_probe();
+            let body = query(
+                session,
+                "queryArtistDiscographyAll",
+                "5e07d323febb57b4a56a42abbf781490e58764aa45feb6e3dc0591564fc56599",
+                json!({"uri": format!("spotify:artist:{id}"), "offset": 0, "limit": 20, "order": order}),
+            )
+            .await;
+            let out = std::env::var("SONDER_PROBE_OUT").unwrap_or_else(|_| "probe.json".into());
+            match body {
+                Ok(body) => std::fs::write(out, serde_json::to_string_pretty(&body).unwrap()).unwrap(),
+                Err(error) => std::fs::write(out, format!("ERROR {error}")).unwrap(),
+            }
         });
     }
 

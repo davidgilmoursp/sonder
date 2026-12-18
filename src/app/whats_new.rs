@@ -41,6 +41,16 @@ const MONTHS: &[Month] = &[
         name: "December 2026",
         days: &[
             Day {
+                date: "Dec 17, 2026",
+                releases: &[Release {
+                    version: "0.8.107",
+                    notes: &[Note(
+                        New,
+                        "Artist discography now works like Spotify: Popular releases, Albums and Singles and EPs as chips, and Show all for every release, newest first.",
+                    )],
+                }],
+            },
+            Day {
                 date: "Dec 16, 2026",
                 releases: &[
                     Release {

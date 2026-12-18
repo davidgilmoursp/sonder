@@ -8,6 +8,8 @@ enum Scene {
     Artist,
     ArtistLoading,
     ArtistDiscography,
+    ArtistShelves,
+    ArtistAllReleases,
     ArtistPageLoading,
     ArtistPageFailure,
     TrackHover,
@@ -110,6 +112,8 @@ fn scenes() -> Vec<(&'static str, Scene)> {
         ("artist", Scene::Artist),
         ("artist-popular-more", Scene::ArtistManyPopular),
         ("artist-docked", Scene::ArtistDiscography),
+        ("artist-shelves", Scene::ArtistShelves),
+        ("artist-all-releases", Scene::ArtistAllReleases),
         ("artist-releases-loading", Scene::ArtistPageLoading),
         ("artist-releases-failure", Scene::ArtistPageFailure),
         ("artist-loading", Scene::ArtistLoading),
@@ -286,7 +290,7 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
         main_workspace = Some(workspace.clone());
         cx.update(|cx| {
             workspace.update(cx, |workspace, cx| match scene {
-                Scene::Artist | Scene::ArtistDiscography | Scene::ArtistPageLoading | Scene::ArtistPageFailure
+                Scene::Artist | Scene::ArtistDiscography | Scene::ArtistShelves | Scene::ArtistAllReleases | Scene::ArtistPageLoading | Scene::ArtistPageFailure
                 | Scene::ArtistMenu
                 | Scene::ArtistPortrait
                 | Scene::ArtistManyPopular
@@ -351,6 +355,35 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
                                 .expect("artist fixture reply");
                         }
                         command => panic!("unexpected artist command: {command:?}"),
+                    }
+                    if matches!(scene, Scene::ArtistShelves | Scene::ArtistAllReleases) {
+                        let release = |index: usize, kind: model::ReleaseKind| model::Release {
+                            album: model::Album {
+                                provider: model::Provider::Spotify,
+                                source_id: format!("fixture-release-{index}"),
+                                spotify_uri: None,
+                                name: format!("Release {}", index + 1).into(),
+                                artists: Vec::new(),
+                                release_date: Some(format!("{}-06-01", 2026 - index / 3)),
+                                artwork_url: Some(url.into()),
+                                track_count: Some(if kind == model::ReleaseKind::Single { 5 } else { 12 }),
+                            },
+                            kind,
+                            thumb_url: Some(url.into()),
+                        };
+                        let shelves = model::ArtistReleases {
+                            popular: (0..8).map(|i| release(i, model::ReleaseKind::Album)).collect(),
+                            albums: (0..8).map(|i| release(i, model::ReleaseKind::Album)).collect(),
+                            singles: (0..8).map(|i| release(i, model::ReleaseKind::Single)).collect(),
+                            compilations: Vec::new(),
+                            total_albums: 8,
+                            total_singles: 8,
+                            total_compilations: 0,
+                        };
+                        let all = matches!(scene, Scene::ArtistAllReleases).then(|| {
+                            (0..20).map(|i| release(i, if i % 3 == 0 { model::ReleaseKind::Single } else { model::ReleaseKind::Album })).collect()
+                        });
+                        workspace.artist.update(cx, |artist, cx| artist.fixture_releases(shelves, all, cx));
                     }
                     if let Some(listeners) = std::env::var("CADENCE_PREVIEW_LISTENERS").ok().and_then(|text| text.parse::<u64>().ok()) {
                         workspace.artist.update(cx, |artist, cx| artist.fixture_monthly_listeners(listeners, cx));
@@ -965,7 +998,7 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
             })
             .unwrap();
         }
-        Scene::ArtistDiscography | Scene::ReadmeGlaiveDocked => {
+        Scene::ArtistDiscography | Scene::ArtistShelves | Scene::ReadmeGlaiveDocked => {
             cx.update_window(handle.into(), |_, window, cx| {
                 let position = window.find(("spotify-track", 0usize)).bounds().center();
                 window.dispatch_event(

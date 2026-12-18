@@ -404,10 +404,62 @@ impl Repeat {
 /// Play counts by song id.
 pub type TrackPlays = std::sync::Arc<std::collections::HashMap<String, u64>>;
 
-/// What an artist's page shows beyond the Web API: monthly listeners, and the
-/// plays of the popular songs.
+/// What an artist's page shows beyond the Web API: monthly listeners, the
+/// plays of the popular songs, and the releases as Spotify groups them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ArtistOverview {
     pub monthly_listeners: Option<u64>,
     pub plays: TrackPlays,
+    pub releases: Option<ArtistReleases>,
+}
+
+/// How Spotify files a release.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ReleaseKind {
+    #[default]
+    Album,
+    Single,
+    Compilation,
+}
+
+/// One release on an artist's page: the album, how it is filed, and a small
+/// cover for list rows.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Release {
+    pub album: Album,
+    pub kind: ReleaseKind,
+    pub thumb_url: Option<String>,
+}
+
+impl Release {
+    /// "Album", "Single", "EP" or "Compilation". Spotify files an EP as a
+    /// single; it is told apart by having four to six songs.
+    pub fn label(&self) -> &'static str {
+        match (self.kind, self.album.track_count) {
+            (ReleaseKind::Album, _) => "Album",
+            (ReleaseKind::Compilation, _) => "Compilation",
+            (ReleaseKind::Single, Some(4..=6)) => "EP",
+            (ReleaseKind::Single, _) => "Single",
+        }
+    }
+}
+
+/// The shelves of an artist's page, each the first few of what Spotify has.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ArtistReleases {
+    pub popular: Vec<Release>,
+    pub albums: Vec<Release>,
+    pub singles: Vec<Release>,
+    pub compilations: Vec<Release>,
+    pub total_albums: u32,
+    pub total_singles: u32,
+    pub total_compilations: u32,
+}
+
+/// One page of every release, newest first.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ReleasePage {
+    pub releases: Vec<Release>,
+    pub next_offset: Option<u32>,
+    pub total: u32,
 }

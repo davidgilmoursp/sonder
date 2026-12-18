@@ -7032,6 +7032,7 @@ fn an_artist_shows_its_monthly_listeners_under_the_name_once_spotify_says() {
         .send(Ok(model::ArtistOverview {
             monthly_listeners: Some(8_123_456),
             plays: Arc::new([("track-0".to_owned(), 4_120_850_491)].into()),
+            ..Default::default()
         }))
         .unwrap();
     fixture.update(|_, _| {});
@@ -8103,4 +8104,170 @@ fn the_album_menu_pins_and_unpins_the_album() {
         panic!("unpinning is saved")
     };
     assert!(!pinned);
+}
+
+fn release(index: usize, kind: model::ReleaseKind) -> model::Release {
+    model::Release {
+        album: model::Album {
+            provider: model::Provider::Spotify,
+            source_id: format!("release-{index}"),
+            name: format!("Release {index}").into(),
+            spotify_uri: None,
+            artists: vec![],
+            release_date: Some(format!("{}-05-01", 2025 - index)),
+            artwork_url: None,
+            track_count: Some(10),
+        },
+        kind,
+        thumb_url: None,
+    }
+}
+
+fn release_page(
+    range: std::ops::Range<usize>,
+    next: Option<u32>,
+    total: u32,
+) -> model::ReleasePage {
+    model::ReleasePage {
+        releases: range
+            .map(|i| release(i, model::ReleaseKind::Album))
+            .collect(),
+        next_offset: next,
+        total,
+    }
+}
+
+/// Opens an artist and has Spotify answer with album shelves; returns the
+/// pending request for the shelves-less album pages.
+fn open_shelved_artist(fixture: &mut Fixture, id: &str) {
+    crate::backend::KEEP_LISTENER_REQUESTS.with(|keep| keep.set(true));
+    open_discography(fixture, id, discography_page(0..3, None, 3));
+    let mut listeners = None;
+    while let Ok(command) = fixture.backend.commands.try_recv() {
+        if let BackendCommand::LoadArtistListeners { respond, .. } = command {
+            listeners = Some(respond);
+        }
+    }
+    listeners
+        .expect("the overview is asked for")
+        .send(Ok(model::ArtistOverview {
+            releases: Some(model::ArtistReleases {
+                popular: vec![release(0, model::ReleaseKind::Album)],
+                albums: (0..3)
+                    .map(|i| release(i, model::ReleaseKind::Album))
+                    .collect(),
+                singles: vec![release(5, model::ReleaseKind::Single)],
+                compilations: Vec::new(),
+                total_albums: 3,
+                total_singles: 1,
+                total_compilations: 0,
+            }),
+            ..Default::default()
+        }))
+        .unwrap();
+    fixture.update(|_, _| {});
+    fixture.update(|_, _| {});
+}
+
+#[test]
+fn an_artist_lists_spotifys_shelves_as_chips_and_only_those_with_releases() {
+    let mut fixture = Fixture::new(false);
+    open_shelved_artist(&mut fixture, "shelved");
+    scroll_discography(&mut fixture);
+    fixture.update(|_, _| {});
+    fixture.update(|window, _| {
+        assert!(window.try_find("artist-tab-popular").is_some());
+        assert!(window.try_find("artist-tab-albums").is_some());
+        assert!(window.try_find("artist-tab-singles").is_some());
+        assert!(
+            window.try_find("artist-tab-compilations").is_none(),
+            "no compilations, no chip"
+        );
+        assert!(window.try_find("artist-show-all").is_some());
+        assert!(window.try_find(("artist-release", 0usize)).is_some());
+        assert!(window.try_find(("artist-release", 1usize)).is_none());
+    });
+    fixture.update(|window, cx| window.click("artist-tab-albums", cx));
+    fixture.update(|_, _| {});
+    fixture.update(|window, _| {
+        assert!(window.try_find(("artist-release", 2usize)).is_some());
+    });
+    crate::backend::KEEP_LISTENER_REQUESTS.with(|keep| keep.set(false));
+}
+
+#[test]
+fn show_all_asks_for_the_first_page_lists_newest_first_and_pages_on_scroll() {
+    let mut fixture = Fixture::new(false);
+    open_shelved_artist(&mut fixture, "shelved");
+    scroll_discography(&mut fixture);
+    fixture.update(|_, _| {});
+    fixture.update(|window, cx| window.click("artist-show-all", cx));
+    fixture.update(|_, _| {});
+    fixture.update(|_, _| {});
+    let first = loop {
+        match fixture.backend.commands.try_recv() {
+            Ok(BackendCommand::LoadArtistReleases {
+                source_id,
+                offset,
+                respond,
+            }) => {
+                assert_eq!(source_id, "shelved");
+                assert_eq!(offset, 0, "the first page starts at the newest");
+                break respond;
+            }
+            Ok(_) => {}
+            Err(_) => panic!("Show all asks for releases"),
+        }
+    };
+    first.send(Ok(release_page(0..8, Some(8), 20))).unwrap();
+    fixture.update(|_, _| {});
+    fixture.update(|_, _| {});
+    fixture.update(|window, _| {
+        assert!(window.try_find("artist-releases-back").is_some());
+        assert!(window.try_find(("release-row", 0usize)).is_some());
+    });
+    // Scrolling to the footer asks for the next page, from where this ended.
+    for _ in 0..4 {
+        fixture.update(|window, cx| {
+            window.dispatch_event(
+                gpui_kit::ScrollWheelEvent {
+                    position: point(px(700.), px(400.)),
+                    delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-3000.))),
+                    ..Default::default()
+                }
+                .to_platform_input(),
+                cx,
+            );
+        });
+        fixture.update(|_, _| {});
+    }
+    let mut asked = None;
+    while let Ok(command) = fixture.backend.commands.try_recv() {
+        if let BackendCommand::LoadArtistReleases {
+            offset, respond, ..
+        } = command
+        {
+            asked = Some((offset, respond));
+        }
+    }
+    let (offset, respond) = asked.expect("the footer asks for the next page");
+    assert_eq!(offset, 8);
+    // A failure keeps what is listed and offers a retry.
+    respond.send(Err(anyhow::anyhow!("offline"))).unwrap();
+    fixture.update(|_, _| {});
+    fixture.update(|_, _| {});
+    fixture.update(|window, _| {
+        assert!(
+            window.try_find("artist-releases-retry").is_some(),
+            "a failed page offers Retry"
+        );
+    });
+    // Back returns to the shelves.
+    fixture.update(|window, cx| window.click("artist-releases-back", cx));
+    fixture.update(|_, _| {});
+    fixture.update(|window, _| {
+        assert!(window.try_find("artist-show-all").is_some());
+        assert!(window.try_find("artist-releases-back").is_none());
+    });
+    crate::backend::KEEP_LISTENER_REQUESTS.with(|keep| keep.set(false));
 }

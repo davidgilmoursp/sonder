@@ -108,6 +108,12 @@ pub(super) const ALBUM_CARD_ARTWORK: ArtworkSize = ArtworkSize {
     size: Rems(9.5),
     radius: Rems(0.875),
 };
+/// A release in the "Show all" list.
+pub(super) const RELEASE_ROW_ARTWORK: ArtworkSize = ArtworkSize {
+    size: Rems(3.),
+    radius: Rems(0.5),
+};
+pub(super) const RELEASE_ROW_HEIGHT: Rems = Rems(4.);
 pub(super) const ARTIST_ARTWORK: ArtworkSize = ArtworkSize {
     size: Rems(15.),
     radius: Rems(1.5),
