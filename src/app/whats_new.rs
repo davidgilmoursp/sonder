@@ -44,6 +44,19 @@ const MONTHS: &[Month] = &[
                 date: "Dec 17, 2026",
                 releases: &[
                     Release {
+                        version: "0.8.111",
+                        notes: &[
+                            Note(
+                                Fixed,
+                                "Pinning an album works on installs from before pinned albums: their saved data was missing the place to keep pins, so every pin silently failed.",
+                            ),
+                            Note(
+                                Fixed,
+                                "Next on the player bar names the song that will actually play, including the one shuffle has picked, and shows nothing when there is no next song.",
+                            ),
+                        ],
+                    },
+                    Release {
                         version: "0.8.110",
                         notes: &[Note(
                             Fixed,

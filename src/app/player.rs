@@ -31,6 +31,8 @@ pub(super) struct Player {
     context: Arc<[model::Track]>,
     /// The song Previous goes back to, when the queue has one.
     previous: Option<Arc<model::Track>>,
+    /// The song shuffle has picked for Next, when it has.
+    shuffle_next: Option<model::Track>,
     playing: bool,
     shuffle: bool,
     repeat: model::Repeat,
@@ -67,6 +69,7 @@ impl Player {
             now_playing: None,
             context: Arc::default(),
             previous: None,
+            shuffle_next: None,
             playing: false,
             shuffle: false,
             repeat: model::Repeat::Off,
@@ -137,7 +140,11 @@ impl Player {
 
     /// The song Next would move on to, when the queue already holds one.
     pub(super) fn next_track(&self) -> Option<&model::Track> {
-        self.context.get(1)
+        if self.shuffle {
+            self.shuffle_next.as_ref().or_else(|| self.context.get(1))
+        } else {
+            self.context.get(1)
+        }
     }
 
     #[cfg(test)]
@@ -547,6 +554,7 @@ impl Player {
         self.now_playing = None;
         self.context = Arc::default();
         self.previous = None;
+        self.shuffle_next = None;
         self.set_playback(false, cx);
         self.loading = false;
         self.track_ending = false;
@@ -742,6 +750,9 @@ impl Player {
             }
             BackendEvent::PlaybackPrevious(previous) => {
                 self.previous = previous.map(Arc::new);
+            }
+            BackendEvent::ShuffleNext(next) => {
+                self.shuffle_next = next;
             }
             BackendEvent::PlaybackFailed(error) => {
                 self.error = Some(error.into());

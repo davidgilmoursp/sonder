@@ -1,6 +1,6 @@
 [package]
 name = "cadence"
-version = "0.8.110"
+version = "0.8.111"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/parentless/sonder"

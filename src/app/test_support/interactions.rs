@@ -8424,3 +8424,36 @@ fn hovering_next_shows_a_card_above_it_that_follows_the_queue() {
     fixture.update(|_, _| {});
     fixture.update(|window, _| assert!(window.try_find("next-card").is_none()));
 }
+
+#[test]
+fn with_no_song_to_name_the_skip_card_does_not_show_and_shuffle_names_its_pick() {
+    let mut fixture = Fixture::new(false);
+    // Last in the queue: nothing to go to, so hovering shows nothing.
+    fixture.player_event(BackendEvent::PlaybackContext {
+        current: track(3),
+        next: Vec::new(),
+    });
+    fixture.update(|window, cx| window.hover("next", cx));
+    fixture.update(|_, _| {});
+    fixture.update(|window, _| assert!(window.try_find("next-card").is_none()));
+    // With shuffle on, the card names the song shuffle picked, not the one
+    // after the current song in the list.
+    fixture.player_event(BackendEvent::PlaybackContext {
+        current: track(3),
+        next: vec![track(4), track(5)],
+    });
+    fixture.update(|window, cx| window.click("shuffle", cx));
+    fixture.player_event(BackendEvent::ShuffleNext(Some(track(5))));
+    fixture.update(|_, cx| {
+        let player = services::AppServices::player(cx).read(cx);
+        assert!(player.shuffle());
+        assert_eq!(player.next_track().unwrap().source_id, "track-5");
+    });
+    fixture.update(|window, cx| window.hover("next", cx));
+    fixture.update(|_, _| {});
+    fixture.update(|window, _| assert!(window.try_find("next-card").is_some()));
+    // The first song has no earlier one: no card for Previous either.
+    fixture.update(|window, cx| window.hover("previous", cx));
+    fixture.update(|_, _| {});
+    fixture.update(|window, _| assert!(window.try_find("previous-card").is_none()));
+}

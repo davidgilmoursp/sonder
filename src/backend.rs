@@ -667,6 +667,9 @@ pub enum BackendEvent {
     /// The song Previous would go back to, sent with every context. `None`
     /// at the start of the queue, where Previous restarts the song.
     PlaybackPrevious(Option<Track>),
+    /// Where Next will go under shuffle, which picks ahead. `None` leaves the
+    /// next song in the queue as the one.
+    ShuffleNext(Option<Track>),
     PlaybackSnapshotLoaded {
         current: Track,
         next: Vec<Track>,
@@ -1376,6 +1379,9 @@ struct Worker {
     catalog_generation: Arc<AtomicU64>,
     queue: PlayQueue,
     shuffle: bool,
+    /// Where shuffle will go next, as (current index, queue index), chosen
+    /// ahead so the player bar can name the song and Next then plays it.
+    next_pick: Option<(usize, usize)>,
     repeat: crate::model::Repeat,
     /// Where the list started, kept only while repeating all, so it can begin
     /// again after the played songs have been dropped from the queue.
@@ -1455,6 +1461,7 @@ impl Worker {
             queue,
             history_end,
             shuffle: false,
+            next_pick: None,
             repeat: crate::model::Repeat::Off,
             repeat_origin: None,
             priority_next: 0,
@@ -1989,6 +1996,8 @@ impl Worker {
             BackendCommand::MarkPlayed(track) => self.mark_played(track).await,
             BackendCommand::SetShuffle(enabled) => {
                 self.shuffle = enabled;
+                self.next_pick = None;
+                self.announce_next().await;
                 Ok(())
             }
             BackendCommand::SetRepeat(repeat) => {
@@ -2293,6 +2302,8 @@ impl Worker {
             self.priority_next = 0;
         }
         self.priority_next += added;
+        // Queued songs now come first, so shuffle no longer picks.
+        self.announce_next().await;
         Ok(())
     }
 
@@ -2316,7 +2327,9 @@ impl Worker {
         self.persisted_queue = PersistedQueue::new(&tracks, &self.playlist_cursor);
         self.queue.tracks = tracks;
         self.queue.index = Some(index);
+        self.next_pick = None;
         send_playback_context(&self.queue.tracks, index, &self.events).await;
+        self.announce_next().await;
         Ok(())
     }
 
@@ -2451,17 +2464,54 @@ impl Worker {
         // Shuffle only the loaded lookahead: no playlist-wide fetch, duplicate
         // metadata, audio callback work, or changes to already-played history.
         // Explicit Add to Queue / Play Next entries retain their priority.
-        let chosen = if self.shuffle && self.priority_next == 0 && current >= self.history_end {
-            fastrand::usize(index..self.queue.tracks.len())
-        } else {
-            index
-        };
+        let chosen = self.pick_next(current, index);
+        self.next_pick = None;
         self.queue.tracks[index..=chosen].rotate_right(1);
         let result = self.load_queue_track(index).await;
         if result.is_err() {
             self.queue.tracks[index..=chosen].rotate_left(1);
         }
         result
+    }
+
+    /// Whether Next picks at random from the loaded lookahead: shuffle is on
+    /// and no song was queued by hand.
+    fn shuffle_applies(&self, current: usize) -> bool {
+        self.shuffle && self.priority_next == 0 && current >= self.history_end
+    }
+
+    /// The queue index Next goes to from `current`, whose own successor is
+    /// `index`. Under shuffle the choice is made once and remembered, so what
+    /// the player bar shows is what plays.
+    fn pick_next(&mut self, current: usize, index: usize) -> usize {
+        if !self.shuffle_applies(current) {
+            return index;
+        }
+        let len = self.queue.tracks.len();
+        if let Some((from, chosen)) = self.next_pick
+            && from == current
+            && (index..len).contains(&chosen)
+        {
+            return chosen;
+        }
+        let chosen = fastrand::usize(index..len);
+        self.next_pick = Some((current, chosen));
+        chosen
+    }
+
+    /// Tells the player the song Next will go to when shuffle picks it. `None`
+    /// means no override: the next song in the queue is the one.
+    async fn announce_next(&mut self) {
+        let next = match self.queue.index {
+            Some(current)
+                if self.shuffle_applies(current) && current + 1 < self.queue.tracks.len() =>
+            {
+                let chosen = self.pick_next(current, current + 1);
+                self.queue.tracks.get(chosen).cloned()
+            }
+            _ => None,
+        };
+        let _ = self.events.send(BackendEvent::ShuffleNext(next)).await;
     }
 
     /// Begins the list again from its first song.
@@ -2551,6 +2601,8 @@ impl Worker {
             self.persisted_queue = PersistedQueue::default();
             send_error(&self.events, error).await;
         }
+        self.next_pick = None;
+        self.announce_next().await;
         self.maybe_prefetch_autoplay();
     }
 
@@ -5695,6 +5747,67 @@ mod tests {
             .collect();
         assert_eq!(ids, ["current", "a", "b", "c", "x", "y", "later"]);
         assert_eq!(worker.priority_next, 5);
+    }
+
+    #[tokio::test]
+    async fn shuffle_picks_next_ahead_and_keeps_the_pick_until_it_plays() {
+        // Kept alive: a dropped sender reads as shutdown and drops events.
+        let (_running, shutdown) = tokio::sync::watch::channel(false);
+        let (events, mut receiver) = super::event_channel(shutdown);
+        let store = BlockingStore::from_store(Store::in_memory().unwrap());
+        let mut worker = super::Worker::new(
+            super::Startup {
+                store,
+                spotify: crate::spotify::Spotify::from_client_id(
+                    "00000000000000000000000000000000",
+                    false,
+                )
+                .await
+                .unwrap(),
+                configuration: None,
+                playback_snapshot: None,
+                playback_credentials_invalidated: false,
+                playlist_cursor: None,
+            },
+            events,
+        );
+        worker.queue.tracks = (0..8)
+            .map(|index| {
+                let mut track = favorite();
+                track.source_id = format!("t{index}");
+                track
+            })
+            .collect();
+        worker.queue.index = Some(0);
+        worker.history_end = 0;
+        worker.shuffle = true;
+        // The same pick comes back until something changes the queue.
+        let first = worker.pick_next(0, 1);
+        assert!((1..8).contains(&first));
+        for _ in 0..20 {
+            assert_eq!(worker.pick_next(0, 1), first);
+        }
+        // What the player bar is told is that pick.
+        worker.announce_next().await;
+        let mut told = None;
+        while let Ok(event) = receiver.try_recv() {
+            if let BackendEvent::ShuffleNext(next) = event {
+                told = next;
+            }
+        }
+        assert_eq!(
+            told.unwrap().source_id,
+            worker.queue.tracks[first].source_id
+        );
+        // Songs queued by hand come first and shuffle stands aside.
+        worker.priority_next = 1;
+        assert_eq!(worker.pick_next(0, 1), 1);
+        worker.announce_next().await;
+        while let Ok(event) = receiver.try_recv() {
+            if let BackendEvent::ShuffleNext(next) = event {
+                assert!(next.is_none());
+            }
+        }
     }
 
     #[tokio::test]

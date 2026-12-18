@@ -299,7 +299,7 @@ impl Store {
         let version: u32 = self
             .connection
             .query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if version > 8 {
+        if version > 9 {
             anyhow::bail!("database schema version {version} is newer than this Sonder build");
         }
         if version < 4 {
@@ -341,6 +341,23 @@ impl Store {
                      track_json TEXT
                  );
                  PRAGMA user_version = 8;
+                 COMMIT;",
+            )?;
+        }
+        if version < 9 {
+            // Pinned albums. A new database already has this from its first
+            // setup; one made by an earlier version did not, and every pin
+            // failed for want of the table.
+            self.connection.execute_batch(
+                "BEGIN IMMEDIATE;
+                 CREATE TABLE IF NOT EXISTS pinned_albums (
+                     provider TEXT NOT NULL,
+                     source_id TEXT NOT NULL,
+                     album_json TEXT NOT NULL,
+                     created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+                     PRIMARY KEY (provider, source_id)
+                 );
+                 PRAGMA user_version = 9;
                  COMMIT;",
             )?;
         }
@@ -2279,5 +2296,36 @@ mod tests {
 
         store.set_album_pinned(&album("second"), false).unwrap();
         assert_eq!(store.pinned_albums().unwrap(), vec![album("first")]);
+    }
+
+    #[test]
+    fn a_database_from_before_pinned_albums_gets_the_table_so_pins_work() {
+        // What an install from before 0.8.102 has: no table, at version 8.
+        let mut store = Store::in_memory().unwrap();
+        store
+            .connection
+            .execute_batch("DROP TABLE pinned_albums;")
+            .unwrap();
+        store
+            .connection
+            .pragma_update(None, "user_version", 8)
+            .unwrap();
+        assert!(store.pinned_albums().is_err());
+        store.migrate().unwrap();
+        let album = Album {
+            provider: Provider::Spotify,
+            source_id: "kept".into(),
+            spotify_uri: None,
+            name: "Kept".into(),
+            artists: Vec::new(),
+            release_date: None,
+            artwork_url: None,
+            track_count: None,
+        };
+        store.set_album_pinned(&album, true).unwrap();
+        assert_eq!(store.pinned_albums().unwrap(), vec![album]);
+        // Running it again changes nothing.
+        store.migrate().unwrap();
+        assert_eq!(store.pinned_albums().unwrap().len(), 1);
     }
 }

@@ -257,19 +257,9 @@ impl PlayerBar {
         target: &Option<Option<model::Track>>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (id, feedback, glyph, fallback) = match skip {
-            Skip::Previous => (
-                "previous",
-                "previous-feedback",
-                CadenceIcon::SkipBack,
-                "Restart song",
-            ),
-            Skip::Next => (
-                "next",
-                "next-feedback",
-                CadenceIcon::SkipForward,
-                "Next song",
-            ),
+        let (id, feedback, glyph) = match skip {
+            Skip::Previous => ("previous", "previous-feedback", CadenceIcon::SkipBack),
+            Skip::Next => ("next", "next-feedback", CadenceIcon::SkipForward),
         };
         let button = components::icon_button(palette, id, glyph)
             .test_support()
@@ -291,21 +281,19 @@ impl PlayerBar {
                 }
             }))
             .child(components::press_feedback(feedback, button))
-            .when(self.skip_hover == Some(skip), |wrapper| {
-                let cache = services::AppServices::image_cache(cx);
-                // Deferred, like the menus, so it paints over the bar's own top
-                // line and the page above instead of being cut at the bar's edge.
-                wrapper.child(
-                    deferred(skip_card(
-                        id,
-                        palette,
-                        &cache,
-                        target.as_ref().and_then(Option::as_ref),
-                        fallback,
-                    ))
-                    .with_priority(1),
-                )
-            })
+            // With no song to name there is no card at all.
+            .when_some(
+                target
+                    .as_ref()
+                    .and_then(Option::as_ref)
+                    .filter(|_| self.skip_hover == Some(skip)),
+                |wrapper, track| {
+                    let cache = services::AppServices::image_cache(cx);
+                    // Deferred, like the menus, so it paints over the bar's own top
+                    // line and the page above instead of being cut at the bar's edge.
+                    wrapper.child(deferred(skip_card(id, palette, &cache, track)).with_priority(1))
+                },
+            )
             .into_any_element()
     }
 
@@ -330,7 +318,6 @@ impl PlayerBar {
         // the next song when the button is pressed, so there is none to name.
         let skip_target = self.skip_hover.map(|skip| match skip {
             Skip::Previous => player.previous_track().map(|track| (**track).clone()),
-            Skip::Next if shuffle => None,
             Skip::Next => player.next_track().cloned(),
         });
         self.metadata.update(cx, |metadata, cx| {
@@ -633,16 +620,15 @@ impl PlayerBar {
 }
 
 /// The card over a skip button: the cover, title and artist of the song it
-/// goes to, or just what the button does when there is none to name. It sits
-/// above the button and is as small as it can be while staying readable.
+/// goes to. It sits above the button and is as small as it can be while
+/// staying readable.
 fn skip_card(
     id: &'static str,
     palette: CadencePalette,
     cache: &Entity<image_cache::BoundedImageCache>,
-    track: Option<&model::Track>,
-    fallback: &'static str,
+    track: &model::Track,
 ) -> impl IntoElement {
-    let card = div()
+    div()
         .id(format!("{id}-card"))
         .test_support()
         .absolute()
@@ -659,45 +645,36 @@ fn skip_card(
         .bg(rgb(palette.surface_raised))
         .border_1()
         .border_color(rgb(palette.border))
-        .shadow_md();
-    match track {
-        Some(track) => card
-            .child(components::artwork(
-                palette,
-                cache,
-                track.artwork_url.as_deref(),
-                tokens::SKIP_CARD_ARTWORK,
-                CadenceIcon::MusicNote,
-            ))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .truncate()
-                            .text_sm()
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .text_color(rgb(palette.text_primary))
-                            .child(track.title.clone()),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_xs()
-                            .text_color(rgb(palette.text_muted))
-                            .child(track.artist.clone()),
-                    ),
-            ),
-        None => card.justify_center().child(
+        .shadow_md()
+        .child(components::artwork(
+            palette,
+            cache,
+            track.artwork_url.as_deref(),
+            tokens::SKIP_CARD_ARTWORK,
+            CadenceIcon::MusicNote,
+        ))
+        .child(
             div()
-                .text_sm()
-                .text_color(rgb(palette.text_primary))
-                .child(fallback),
-        ),
-    }
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .truncate()
+                        .text_sm()
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .text_color(rgb(palette.text_primary))
+                        .child(track.title.clone()),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_xs()
+                        .text_color(rgb(palette.text_muted))
+                        .child(track.artist.clone()),
+                ),
+        )
 }
 
 impl Render for PlayerBar {

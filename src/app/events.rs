@@ -86,6 +86,7 @@ impl Workspace {
                 | BackendEvent::PlaybackSnapshotLoaded { .. }
                 | BackendEvent::PlaybackContext { .. }
                 | BackendEvent::PlaybackPrevious(_)
+                | BackendEvent::ShuffleNext(_)
                 | BackendEvent::PlaybackFailed(_)
                 | BackendEvent::PlaybackConnectFailed(_)
                 | BackendEvent::PlaybackApprovalRequested { .. }
