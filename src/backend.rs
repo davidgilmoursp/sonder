@@ -3678,14 +3678,7 @@ impl CatalogFetches {
                         }
                         Ok(albums)
                     }
-                    // Rate limited or offline: an old answer beats an error.
-                    Err(error) => match saved {
-                        Some((_, albums)) => {
-                            log::warn!("using saved new releases: {error:#}");
-                            Ok(albums)
-                        }
-                        None => Err(error),
-                    },
+                    Err(error) => releases_after_failure(error, saved),
                 }
             },
         );
@@ -4407,6 +4400,29 @@ async fn dismiss_suggestion(store: &BlockingStore, source_id: String) {
 /// Recent releases from the listener's top and followed artists. The artists
 /// come from a day-old saved list, and the releases from two batched reads
 /// through the playback session: one for every artist, one for every album.
+/// What Home gets when a fresh read of new releases failed. Playback still
+/// connecting, as at launch, is not a failure: Home asks again in seconds, and
+/// the old list would pass for current for the next half hour. Rate limited or
+/// offline, an old answer beats an error.
+fn releases_after_failure(
+    error: anyhow::Error,
+    saved: Option<(u64, Vec<Album>)>,
+) -> Result<Vec<Album>> {
+    if error
+        .downcast_ref::<crate::made_for_you::PlaybackNotConnected>()
+        .is_some()
+    {
+        return Err(error);
+    }
+    match saved {
+        Some((_, albums)) => {
+            log::warn!("using saved new releases: {error:#}");
+            Ok(albums)
+        }
+        None => Err(error),
+    }
+}
+
 async fn fresh_new_releases(
     spotify: &Spotify,
     session: Option<librespot::core::session::Session>,
@@ -5342,6 +5358,32 @@ mod tests {
             .unwrap()
             .unwrap();
         slot.take().unwrap().await.unwrap();
+    }
+
+    #[test]
+    fn a_launch_before_playback_connects_is_not_answered_with_old_releases() {
+        let album = crate::model::Album {
+            provider: crate::model::Provider::Spotify,
+            source_id: "old".into(),
+            spotify_uri: None,
+            name: "Old".into(),
+            artists: Vec::new(),
+            release_date: None,
+            artwork_url: None,
+            track_count: None,
+        };
+        let saved = Some((0, vec![album]));
+        use anyhow::anyhow;
+        let error = anyhow!(crate::made_for_you::PlaybackNotConnected);
+        assert!(super::releases_after_failure(error, saved.clone()).is_err());
+        // Any other failure keeps the old list, and without one there is none.
+        assert_eq!(
+            super::releases_after_failure(anyhow!("offline"), saved)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(super::releases_after_failure(anyhow!("offline"), None).is_err());
     }
 
     #[test]

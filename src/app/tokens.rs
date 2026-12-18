@@ -114,6 +114,11 @@ pub(super) const RELEASE_ROW_ARTWORK: ArtworkSize = ArtworkSize {
     radius: Rems(0.5),
 };
 pub(super) const RELEASE_ROW_HEIGHT: Rems = Rems(4.);
+/// The cover on the card over Previous and Next.
+pub(super) const SKIP_CARD_ARTWORK: ArtworkSize = ArtworkSize {
+    size: Rems(2.5),
+    radius: Rems(0.375),
+};
 pub(super) const ARTIST_ARTWORK: ArtworkSize = ArtworkSize {
     size: Rems(15.),
     radius: Rems(1.5),

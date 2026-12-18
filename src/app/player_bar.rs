@@ -12,6 +12,8 @@ const MIN_VISIBLE_THUMB_SIZE: Pixels = px(0.5);
 const HIT_HEIGHT: Pixels = px(24.);
 const VOLUME_TRACK_HEIGHT: Rems = Rems(0.25);
 const VOLUME_THUMB_SIZE: Rems = Rems(0.75);
+/// The card over Previous and Next.
+const SKIP_CARD_WIDTH: Rems = Rems(14.);
 /// Wide enough for "100%" in the label above the thumb while dragging.
 const VOLUME_LABEL_WIDTH: Rems = Rems(3.);
 const GROW_DURATION: Duration = Duration::from_millis(160);
@@ -40,6 +42,15 @@ pub(super) struct PlayerBar {
     /// whatever place the listener chose for them otherwise.
     now_playing_view: bool,
     scrubber: scrubber::Scrubber,
+    /// The skip button the pointer is over, whose card names the song it goes to.
+    skip_hover: Option<Skip>,
+}
+
+/// A skip button on the player bar.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Skip {
+    Previous,
+    Next,
 }
 
 /// Raised when the listener asks to see or hide the queue.
@@ -119,6 +130,7 @@ impl PlayerBar {
             lyrics_open: services::AppServices::lyrics_open(cx),
             now_playing_view: false,
             scrubber: scrubber::Scrubber::new(cx),
+            skip_hover: None,
         }
     }
 
@@ -236,6 +248,62 @@ impl PlayerBar {
             }))
     }
 
+    /// Previous or Next. While the pointer is over it a card above names the
+    /// song it goes to, with its cover, and follows the queue as it moves.
+    fn skip_control(
+        &self,
+        skip: Skip,
+        palette: CadencePalette,
+        target: &Option<Option<model::Track>>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (id, feedback, glyph, fallback) = match skip {
+            Skip::Previous => (
+                "previous",
+                "previous-feedback",
+                CadenceIcon::SkipBack,
+                "Restart song",
+            ),
+            Skip::Next => (
+                "next",
+                "next-feedback",
+                CadenceIcon::SkipForward,
+                "Next song",
+            ),
+        };
+        let button = components::icon_button(palette, id, glyph)
+            .test_support()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.player.update(cx, |player, cx| match skip {
+                    Skip::Previous => player.previous(cx),
+                    Skip::Next => player.next(cx),
+                });
+            }));
+        div()
+            .id(format!("{id}-hover"))
+            .relative()
+            .flex_none()
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                let wanted = hovered.then_some(skip);
+                if (*hovered || this.skip_hover == Some(skip)) && this.skip_hover != wanted {
+                    this.skip_hover = wanted;
+                    cx.notify();
+                }
+            }))
+            .child(components::press_feedback(feedback, button))
+            .when(self.skip_hover == Some(skip), |wrapper| {
+                let cache = services::AppServices::image_cache(cx);
+                wrapper.child(skip_card(
+                    id,
+                    palette,
+                    &cache,
+                    target.as_ref().and_then(Option::as_ref),
+                    fallback,
+                ))
+            })
+            .into_any_element()
+    }
+
     fn bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = appearance::Appearance::palette(cx);
         let viewport_width = window.viewport_size().width;
@@ -253,13 +321,13 @@ impl PlayerBar {
         let repeat = player.repeat();
         let position_ms = player.position_ms(cx.background_executor().now());
         let volume = player.volume();
-        // What the skip buttons would move to, named in their tooltips.
-        let previous_label = skip_label(
-            "Previous",
-            "Restart song",
-            player.previous_track().map(|track| &**track),
-        );
-        let next_label = skip_label("Next", "Next song", player.next_track());
+        // The song a skip button would go to, for the card over it. Shuffle picks
+        // the next song when the button is pressed, so there is none to name.
+        let skip_target = self.skip_hover.map(|skip| match skip {
+            Skip::Previous => player.previous_track().map(|track| (**track).clone()),
+            Skip::Next if shuffle => None,
+            Skip::Next => player.next_track().cloned(),
+        });
         self.metadata.update(cx, |metadata, cx| {
             let same = match (&metadata.track, &now_playing) {
                 (Some(old), Some(new)) => Arc::ptr_eq(old, new),
@@ -350,19 +418,7 @@ impl PlayerBar {
                                             .update(cx, |player, cx| player.toggle_shuffle(cx));
                                     })),
                             ))
-                            .child(components::press_feedback(
-                                "previous-feedback",
-                                components::icon_button(palette, "previous", CadenceIcon::SkipBack)
-                                    .tooltip(move |window, cx| {
-                                        gpui_kit::component::tooltip::Tooltip::new(
-                                            previous_label.clone(),
-                                        )
-                                        .build(window, cx)
-                                    })
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.player.update(cx, |player, cx| player.previous(cx));
-                                    })),
-                            ))
+                            .child(self.skip_control(Skip::Previous, palette, &skip_target, cx))
                             .child(components::press_feedback(
                                 "play-toggle-feedback",
                                 components::filled_button(palette, "play-toggle")
@@ -385,19 +441,7 @@ impl PlayerBar {
                                         this.player.update(cx, |player, cx| player.toggle(cx));
                                     })),
                             ))
-                            .child(components::press_feedback(
-                                "next-feedback",
-                                components::icon_button(palette, "next", CadenceIcon::SkipForward)
-                                    .tooltip(move |window, cx| {
-                                        gpui_kit::component::tooltip::Tooltip::new(
-                                            next_label.clone(),
-                                        )
-                                        .build(window, cx)
-                                    })
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.player.update(cx, |player, cx| player.next(cx));
-                                    })),
-                            ))
+                            .child(self.skip_control(Skip::Next, palette, &skip_target, cx))
                             .child(components::press_feedback(
                                 "repeat-feedback",
                                 components::icon_button(
@@ -583,13 +627,71 @@ impl PlayerBar {
     }
 }
 
-/// The tooltip of a skip button: the song it would go to, or `fallback` when
-/// the queue holds none.
-fn skip_label(verb: &str, fallback: &'static str, track: Option<&model::Track>) -> SharedString {
+/// The card over a skip button: the cover, title and artist of the song it
+/// goes to, or just what the button does when there is none to name. It sits
+/// above the button and is as small as it can be while staying readable.
+fn skip_card(
+    id: &'static str,
+    palette: CadencePalette,
+    cache: &Entity<image_cache::BoundedImageCache>,
+    track: Option<&model::Track>,
+    fallback: &'static str,
+) -> impl IntoElement {
+    let card = div()
+        .id(format!("{id}-card"))
+        .test_support()
+        .absolute()
+        .bottom_full()
+        .mb_2()
+        // Centred on the 2.5rem button.
+        .left(Rems(1.25) - SKIP_CARD_WIDTH / 2.)
+        .w(SKIP_CARD_WIDTH)
+        .flex()
+        .items_center()
+        .gap_2()
+        .p_2()
+        .rounded_lg()
+        .bg(rgb(palette.surface_raised))
+        .border_1()
+        .border_color(rgb(palette.border))
+        .shadow_md();
     match track {
-        Some(track) if track.artist.is_empty() => format!("{verb}: {}", track.title).into(),
-        Some(track) => format!("{verb}: {} · {}", track.title, track.artist).into(),
-        None => fallback.into(),
+        Some(track) => card
+            .child(components::artwork(
+                palette,
+                cache,
+                track.artwork_url.as_deref(),
+                tokens::SKIP_CARD_ARTWORK,
+                CadenceIcon::MusicNote,
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_sm()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .text_color(rgb(palette.text_primary))
+                            .child(track.title.clone()),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_xs()
+                            .text_color(rgb(palette.text_muted))
+                            .child(track.artist.clone()),
+                    ),
+            ),
+        None => card.justify_center().child(
+            div()
+                .text_sm()
+                .text_color(rgb(palette.text_primary))
+                .child(fallback),
+        ),
     }
 }
 
@@ -1226,40 +1328,5 @@ impl PlayerBar {
             return;
         };
         self.seek_to(target, cx);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn track(title: &str, artist: &str) -> model::Track {
-        let mut track = super::super::test_support::track(0);
-        track.title = title.to_owned().into();
-        track.artist = artist.to_owned().into();
-        track
-    }
-
-    #[test]
-    fn a_skip_tooltip_names_the_song_it_goes_to() {
-        let song = track("Pardon My French", "glaive");
-        assert_eq!(
-            skip_label("Next", "Next song", Some(&song)).as_ref(),
-            "Next: Pardon My French · glaive"
-        );
-        let anonymous = track("Untitled", "");
-        assert_eq!(
-            skip_label("Previous", "Restart song", Some(&anonymous)).as_ref(),
-            "Previous: Untitled"
-        );
-    }
-
-    #[test]
-    fn without_a_neighbour_the_tooltip_says_what_the_button_does() {
-        assert_eq!(
-            skip_label("Previous", "Restart song", None).as_ref(),
-            "Restart song"
-        );
-        assert_eq!(skip_label("Next", "Next song", None).as_ref(), "Next song");
     }
 }

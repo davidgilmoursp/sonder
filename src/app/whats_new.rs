@@ -44,6 +44,19 @@ const MONTHS: &[Month] = &[
                 date: "Dec 17, 2026",
                 releases: &[
                     Release {
+                        version: "0.8.109",
+                        notes: &[
+                            Note(
+                                Fixed,
+                                "Hovering Previous or Next now shows a card above the button with the song's cover, and it follows the queue as you skip.",
+                            ),
+                            Note(
+                                Fixed,
+                                "New releases on Home no longer show the old saved list while playback is still connecting at launch.",
+                            ),
+                        ],
+                    },
+                    Release {
                         version: "0.8.108",
                         notes: &[
                             Note(

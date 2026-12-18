@@ -8390,3 +8390,37 @@ fn the_player_knows_the_songs_either_side_for_the_skip_tooltips() {
         assert!(player.previous_track().is_none());
     });
 }
+
+#[test]
+fn hovering_next_shows_a_card_above_it_that_follows_the_queue() {
+    let mut fixture = Fixture::new(false);
+    fixture.player_event(BackendEvent::PlaybackContext {
+        current: track(3),
+        next: vec![track(4), track(5)],
+    });
+    fixture.update(|window, _| assert!(window.try_find("next-card").is_none()));
+    fixture.update(|window, cx| window.hover("next", cx));
+    fixture.update(|_, _| {});
+    fixture.update(|window, _| {
+        let card = window.find("next-card").bounds();
+        let button = window.find("next").bounds();
+        assert!(
+            card.bottom() <= button.top(),
+            "the card sits above the button"
+        );
+    });
+    // Moving on while the pointer stays put updates the card in place.
+    fixture.player_event(BackendEvent::PlaybackContext {
+        current: track(4),
+        next: vec![track(5)],
+    });
+    fixture.update(|_, _| {});
+    fixture.update(|window, _| assert!(window.try_find("next-card").is_some()));
+    fixture.update(|_, cx| {
+        let player = services::AppServices::player(cx).read(cx);
+        assert_eq!(player.next_track().unwrap().source_id, "track-5");
+    });
+    fixture.update(|window, cx| window.hover("play-toggle", cx));
+    fixture.update(|_, _| {});
+    fixture.update(|window, _| assert!(window.try_find("next-card").is_none()));
+}

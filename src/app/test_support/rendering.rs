@@ -84,6 +84,7 @@ enum Scene {
     Home,
     HomeFriday,
     VolumeDrag,
+    SkipCard,
     HomePermission,
     SearchEntered,
     SearchLive,
@@ -184,6 +185,7 @@ fn scenes() -> Vec<(&'static str, Scene)> {
         ("search-cached", Scene::CachedSearch),
         ("playback-pending", Scene::PlaybackPending),
         ("volume-drag", Scene::VolumeDrag),
+        ("skip-card", Scene::SkipCard),
         ("streaming-refused", Scene::StreamingRefused),
         ("playback-not-connected", Scene::PlaybackNotConnected),
         ("playback-approval", Scene::PlaybackApproval),
@@ -835,10 +837,19 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
             .unwrap();
             settle(&mut cx, handle.into());
         }
+        Scene::SkipCard => {
+            cx.update_window(handle.into(), |_, window, cx| window.hover("next", cx))
+                .unwrap();
+            settle(&mut cx, handle.into());
+        }
         Scene::VolumeDrag => {
             // The slider held at 60%, as while someone drags it.
             cx.update_window(handle.into(), |_, window, cx| {
-                let slider = window.find("volume-slider").bounds();
+                // The compact layout has no slider to hold.
+                let Some(slider) = window.try_find("volume-slider") else {
+                    return;
+                };
+                let slider = slider.bounds();
                 window.dispatch_event(
                     MouseDownEvent {
                         button: MouseButton::Left,
