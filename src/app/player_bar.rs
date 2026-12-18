@@ -293,13 +293,18 @@ impl PlayerBar {
             .child(components::press_feedback(feedback, button))
             .when(self.skip_hover == Some(skip), |wrapper| {
                 let cache = services::AppServices::image_cache(cx);
-                wrapper.child(skip_card(
-                    id,
-                    palette,
-                    &cache,
-                    target.as_ref().and_then(Option::as_ref),
-                    fallback,
-                ))
+                // Deferred, like the menus, so it paints over the bar's own top
+                // line and the page above instead of being cut at the bar's edge.
+                wrapper.child(
+                    deferred(skip_card(
+                        id,
+                        palette,
+                        &cache,
+                        target.as_ref().and_then(Option::as_ref),
+                        fallback,
+                    ))
+                    .with_priority(1),
+                )
             })
             .into_any_element()
     }

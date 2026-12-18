@@ -44,6 +44,13 @@ const MONTHS: &[Month] = &[
                 date: "Dec 17, 2026",
                 releases: &[
                     Release {
+                        version: "0.8.110",
+                        notes: &[Note(
+                            Fixed,
+                            "The card over Previous and Next paints above the player bar's line and the page, so it is no longer cut off or crossed by the line.",
+                        )],
+                    },
+                    Release {
                         version: "0.8.109",
                         notes: &[
                             Note(
