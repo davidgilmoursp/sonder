@@ -6,8 +6,9 @@
 use super::*;
 use crate::storage::ReleaseWatchState;
 
-/// How often to look. The list is 15 small requests, so this is cheap.
-const POLL: Duration = Duration::from_secs(6 * 60 * 60);
+/// How often to look. It is one request to Spotify's What's New feed, and the
+/// backend serves a saved answer for 30 minutes, so this is cheap.
+const POLL: Duration = Duration::from_secs(30 * 60);
 /// Waiting lets sign-in and the first Home load finish first.
 const FIRST_POLL: Duration = Duration::from_secs(45);
 const RETRY: Duration = Duration::from_secs(10 * 60);

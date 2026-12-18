@@ -23,6 +23,7 @@ mod oauth_callback;
 mod oauth_page;
 pub mod playback;
 mod private_search;
+mod release_feed;
 #[cfg(any(target_os = "windows", test))]
 mod rotating_log;
 mod similar;

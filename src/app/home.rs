@@ -13,8 +13,9 @@ use super::*;
 use gpui_kit::TestSupportExt as _;
 use std::time::SystemTime;
 
-/// New releases move slowly, and finding them costs a request per artist.
-const RELEASES_STALE_TIME: Duration = Duration::from_secs(6 * 60 * 60);
+/// New releases are one request to Spotify's feed, so Home looks again every
+/// half hour a visit finds it stale.
+const RELEASES_STALE_TIME: Duration = Duration::from_secs(30 * 60);
 /// The backend keeps its own answer for ten minutes; this only avoids asking
 /// it on every visit.
 const MIXES_STALE_TIME: Duration = Duration::from_secs(10 * 60);
@@ -121,6 +122,9 @@ pub(super) struct HomePage {
     playing_release: Option<(String, gpui_kit::Task<()>)>,
     error: Option<SharedString>,
     visible: bool,
+    /// Forces Friday on or off, so tests and screenshots do not depend on the
+    /// day they run.
+    friday_override: Option<bool>,
     scroll: gpui_kit::ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -153,6 +157,7 @@ impl HomePage {
             releases_waits: 0,
             mixes: None,
             mixes_loading: false,
+            friday_override: None,
             mixes_failed_at: None,
             mixes_waits: 0,
             mixes_request: None,
@@ -840,6 +845,93 @@ impl HomePage {
         )
     }
 
+    /// Whether it is Friday on the listener's clock, when Spotify refreshes
+    /// Release Radar.
+    fn is_friday(&self) -> bool {
+        self.friday_override
+            .unwrap_or_else(|| !cfg!(test) && crate::local_time::weekday() == 5)
+    }
+
+    /// Makes it Friday or not, for tests and screenshots.
+    #[cfg(test)]
+    pub(super) fn fixture_friday(&mut self, friday: bool, cx: &mut Context<Self>) {
+        self.friday_override = Some(friday);
+        cx.notify();
+    }
+
+    /// On Fridays, Release Radar called out above the shelves: Spotify fills
+    /// it with the week's new music from artists the listener follows. It
+    /// comes with Made for you, so this asks for nothing.
+    fn friday_drops(
+        &self,
+        mixes: &[model::HomeMix],
+        palette: CadencePalette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.is_friday() {
+            return None;
+        }
+        let radar = mixes
+            .iter()
+            .find(|mix| mix.playlist.name.eq_ignore_ascii_case("Release Radar"))?;
+        let playlist = radar.playlist.clone();
+        let cache = services::AppServices::image_cache(cx);
+        Some(
+            components::button(palette, "home-friday")
+                .test_support()
+                .w_full()
+                .gap(rem(16.))
+                .p(rem(14.))
+                .justify_start()
+                .rounded(rem(18.))
+                .bg(rgb(palette.card))
+                .hover(|style| style.bg(rgb(palette.surface_hover)))
+                .child(components::artwork(
+                    palette,
+                    &cache,
+                    radar.playlist.artwork_url.as_deref(),
+                    tokens::ArtworkSize {
+                        size: rem(88.),
+                        radius: rem(12.),
+                    },
+                    CadenceIcon::Playlist,
+                ))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .items_start()
+                        .gap(rem(4.))
+                        .child(
+                            div()
+                                .w_full()
+                                .truncate()
+                                .text_size(rem(20.))
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                .text_color(rgb(palette.text_primary))
+                                .child("Friday drops, picked for you"),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .truncate()
+                                .text_size(rem(14.))
+                                .text_color(rgb(palette.text_muted))
+                                .child(format!(
+                                    "Release Radar · {}",
+                                    radar.description.clone().unwrap_or_default()
+                                )),
+                        ),
+                )
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(PageEvent::OpenPlaylist(playlist.clone()))
+                }))
+                .into_any_element(),
+        )
+    }
+
     /// What is new from artists you play, as a panel of rows with a date and
     /// a play button.
     fn releases_rail(&self, palette: CadencePalette, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1055,6 +1147,7 @@ impl Render for HomePage {
             ),
             None => (Vec::new(), Vec::new(), self.mixes_loading),
         };
+        let friday = self.friday_drops(&made_for_you, palette, cx);
         let made = self.mix_shelf(
             "home-made",
             "Made for you",
@@ -1095,6 +1188,7 @@ impl Render for HomePage {
                         .children(shortcuts),
                 )
             })
+            .children(friday)
             .children(made)
             .children(top);
         let panes = div()

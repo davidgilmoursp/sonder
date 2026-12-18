@@ -29,6 +29,8 @@ pub(super) struct Player {
     backend: BackendHandle,
     now_playing: Option<Arc<model::Track>>,
     context: Arc<[model::Track]>,
+    /// The song Previous goes back to, when the queue has one.
+    previous: Option<Arc<model::Track>>,
     playing: bool,
     shuffle: bool,
     repeat: model::Repeat,
@@ -64,6 +66,7 @@ impl Player {
             backend,
             now_playing: None,
             context: Arc::default(),
+            previous: None,
             playing: false,
             shuffle: false,
             repeat: model::Repeat::Off,
@@ -125,6 +128,16 @@ impl Player {
 
     pub(super) fn context(&self) -> &Arc<[model::Track]> {
         &self.context
+    }
+
+    /// The song Previous would go back to; `None` where it restarts the song.
+    pub(super) fn previous_track(&self) -> Option<&Arc<model::Track>> {
+        self.previous.as_ref()
+    }
+
+    /// The song Next would move on to, when the queue already holds one.
+    pub(super) fn next_track(&self) -> Option<&model::Track> {
+        self.context.get(1)
     }
 
     #[cfg(test)]
@@ -533,6 +546,7 @@ impl Player {
     pub(super) fn clear(&mut self, cx: &mut Context<Self>) {
         self.now_playing = None;
         self.context = Arc::default();
+        self.previous = None;
         self.set_playback(false, cx);
         self.loading = false;
         self.track_ending = false;
@@ -725,6 +739,9 @@ impl Player {
                     self.saved_position_ms = 0;
                     self.restore = None;
                 }
+            }
+            BackendEvent::PlaybackPrevious(previous) => {
+                self.previous = previous.map(Arc::new);
             }
             BackendEvent::PlaybackFailed(error) => {
                 self.error = Some(error.into());

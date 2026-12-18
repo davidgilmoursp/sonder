@@ -226,6 +226,32 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs a signed-in Sonder on this machine and the network"]
+    fn probe_whats_new() {
+        let variables = std::env::var("SONDER_PROBE_VARS")
+            .unwrap_or_else(|_| r#"{"offset":0,"limit":50,"onlyUnPlayedItems":false}"#.into());
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let playback = crate::playback::BuiltIn::reconnect().await.unwrap();
+            let session = playback.session_for_probe();
+            let body = query(
+                session,
+                "queryWhatsNewFeed",
+                "d889c8c936ab192af8ced595427f5ba2acdf63478fdc0a181c8d477f8322630e",
+                serde_json::from_str(&variables).unwrap(),
+            )
+            .await;
+            let out = std::env::var("SONDER_PROBE_OUT").unwrap_or_else(|_| "probe.json".into());
+            match body {
+                Ok(body) => {
+                    std::fs::write(out, serde_json::to_string_pretty(&body).unwrap()).unwrap()
+                }
+                Err(error) => std::fs::write(out, format!("ERROR {error}")).unwrap(),
+            }
+        });
+    }
+
+    #[test]
     fn plays_are_read_by_song_id() {
         let body = json!({"data": {"albumUnion": {"tracks": {"items": [
             {"track": {"uri": "spotify:track:a", "playcount": "1234567"}},

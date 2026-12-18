@@ -85,6 +85,7 @@ impl Workspace {
                 | BackendEvent::PositionChanged { .. }
                 | BackendEvent::PlaybackSnapshotLoaded { .. }
                 | BackendEvent::PlaybackContext { .. }
+                | BackendEvent::PlaybackPrevious(_)
                 | BackendEvent::PlaybackFailed(_)
                 | BackendEvent::PlaybackConnectFailed(_)
                 | BackendEvent::PlaybackApprovalRequested { .. }

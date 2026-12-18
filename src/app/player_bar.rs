@@ -12,6 +12,8 @@ const MIN_VISIBLE_THUMB_SIZE: Pixels = px(0.5);
 const HIT_HEIGHT: Pixels = px(24.);
 const VOLUME_TRACK_HEIGHT: Rems = Rems(0.25);
 const VOLUME_THUMB_SIZE: Rems = Rems(0.75);
+/// Wide enough for "100%" in the label above the thumb while dragging.
+const VOLUME_LABEL_WIDTH: Rems = Rems(3.);
 const GROW_DURATION: Duration = Duration::from_millis(160);
 
 const ARROW_STEP_MS: u32 = 5_000;
@@ -251,6 +253,13 @@ impl PlayerBar {
         let repeat = player.repeat();
         let position_ms = player.position_ms(cx.background_executor().now());
         let volume = player.volume();
+        // What the skip buttons would move to, named in their tooltips.
+        let previous_label = skip_label(
+            "Previous",
+            "Restart song",
+            player.previous_track().map(|track| &**track),
+        );
+        let next_label = skip_label("Next", "Next song", player.next_track());
         self.metadata.update(cx, |metadata, cx| {
             let same = match (&metadata.track, &now_playing) {
                 (Some(old), Some(new)) => Arc::ptr_eq(old, new),
@@ -263,6 +272,7 @@ impl PlayerBar {
             }
         });
         let volume_dragging = self.player.read(cx).volume_dragging();
+        let volume_percent = (volume * 100.).round() as u32;
         let volume_thumb_left = (VOLUME_SLIDER_WIDTH - VOLUME_THUMB_SIZE) * volume;
         let volume_thumb_top = (VOLUME_TRACK_HEIGHT - VOLUME_THUMB_SIZE) / 2.;
         let duration = SharedString::from(now_playing.as_deref().map_or_else(
@@ -343,6 +353,12 @@ impl PlayerBar {
                             .child(components::press_feedback(
                                 "previous-feedback",
                                 components::icon_button(palette, "previous", CadenceIcon::SkipBack)
+                                    .tooltip(move |window, cx| {
+                                        gpui_kit::component::tooltip::Tooltip::new(
+                                            previous_label.clone(),
+                                        )
+                                        .build(window, cx)
+                                    })
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.player.update(cx, |player, cx| player.previous(cx));
                                     })),
@@ -372,6 +388,12 @@ impl PlayerBar {
                             .child(components::press_feedback(
                                 "next-feedback",
                                 components::icon_button(palette, "next", CadenceIcon::SkipForward)
+                                    .tooltip(move |window, cx| {
+                                        gpui_kit::component::tooltip::Tooltip::new(
+                                            next_label.clone(),
+                                        )
+                                        .build(window, cx)
+                                    })
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.player.update(cx, |player, cx| player.next(cx));
                                     })),
@@ -505,6 +527,39 @@ impl PlayerBar {
                                                 .rounded_full()
                                                 .bg(rgb(palette.text_primary)),
                                         )
+                                        .when(volume_dragging, |track| {
+                                            // A small label above the thumb while the
+                                            // slider is held, so the level can be read.
+                                            track.child(
+                                                div()
+                                                    .id("volume-percent")
+                                                    .test_support()
+                                                    .absolute()
+                                                    .w(VOLUME_LABEL_WIDTH)
+                                                    .left(
+                                                        volume_thumb_left
+                                                            + (VOLUME_THUMB_SIZE
+                                                                - VOLUME_LABEL_WIDTH)
+                                                                / 2.,
+                                                    )
+                                                    .bottom(Rems(1.25))
+                                                    .flex()
+                                                    .justify_center()
+                                                    .child(
+                                                        div()
+                                                            .px_2()
+                                                            .py_0p5()
+                                                            .rounded_md()
+                                                            .bg(rgb(palette.text_primary))
+                                                            .text_color(rgb(palette.on_accent))
+                                                            .text_xs()
+                                                            .font_weight(
+                                                                gpui_kit::FontWeight::SEMIBOLD,
+                                                            )
+                                                            .child(format!("{volume_percent}%")),
+                                                    ),
+                                            )
+                                        })
                                         .child(
                                             div()
                                                 .absolute()
@@ -525,6 +580,16 @@ impl PlayerBar {
                         )
                     }),
             )
+    }
+}
+
+/// The tooltip of a skip button: the song it would go to, or `fallback` when
+/// the queue holds none.
+fn skip_label(verb: &str, fallback: &'static str, track: Option<&model::Track>) -> SharedString {
+    match track {
+        Some(track) if track.artist.is_empty() => format!("{verb}: {}", track.title).into(),
+        Some(track) => format!("{verb}: {} · {}", track.title, track.artist).into(),
+        None => fallback.into(),
     }
 }
 
@@ -1161,5 +1226,40 @@ impl PlayerBar {
             return;
         };
         self.seek_to(target, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn track(title: &str, artist: &str) -> model::Track {
+        let mut track = super::super::test_support::track(0);
+        track.title = title.to_owned().into();
+        track.artist = artist.to_owned().into();
+        track
+    }
+
+    #[test]
+    fn a_skip_tooltip_names_the_song_it_goes_to() {
+        let song = track("Pardon My French", "glaive");
+        assert_eq!(
+            skip_label("Next", "Next song", Some(&song)).as_ref(),
+            "Next: Pardon My French · glaive"
+        );
+        let anonymous = track("Untitled", "");
+        assert_eq!(
+            skip_label("Previous", "Restart song", Some(&anonymous)).as_ref(),
+            "Previous: Untitled"
+        );
+    }
+
+    #[test]
+    fn without_a_neighbour_the_tooltip_says_what_the_button_does() {
+        assert_eq!(
+            skip_label("Previous", "Restart song", None).as_ref(),
+            "Restart song"
+        );
+        assert_eq!(skip_label("Next", "Next song", None).as_ref(), "Next song");
     }
 }

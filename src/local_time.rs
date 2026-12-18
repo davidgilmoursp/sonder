@@ -27,3 +27,29 @@ pub fn hour() -> u32 {
         u32::try_from(local.tm_hour).unwrap_or(12)
     }
 }
+
+/// 0 (Sunday) to 6 (Saturday), local time.
+#[cfg(target_os = "windows")]
+pub fn weekday() -> u32 {
+    use windows_sys::Win32::{Foundation::SYSTEMTIME, System::SystemInformation::GetLocalTime};
+    // SAFETY: `GetLocalTime` only writes the struct it is given.
+    unsafe {
+        let mut now: SYSTEMTIME = std::mem::zeroed();
+        GetLocalTime(&mut now);
+        u32::from(now.wDayOfWeek)
+    }
+}
+
+/// 0 (Sunday) to 6 (Saturday), local time.
+#[cfg(not(target_os = "windows"))]
+pub fn weekday() -> u32 {
+    // SAFETY: as for `hour`.
+    unsafe {
+        let now = libc::time(std::ptr::null_mut());
+        let mut local: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&now, &mut local).is_null() {
+            return 0;
+        }
+        u32::try_from(local.tm_wday).unwrap_or(0)
+    }
+}

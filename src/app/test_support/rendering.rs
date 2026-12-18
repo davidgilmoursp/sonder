@@ -82,6 +82,8 @@ enum Scene {
     SetupFilled,
     PremiumRequired,
     Home,
+    HomeFriday,
+    VolumeDrag,
     HomePermission,
     SearchEntered,
     SearchLive,
@@ -171,6 +173,7 @@ fn scenes() -> Vec<(&'static str, Scene)> {
         ("setup-filled", Scene::SetupFilled),
         ("premium-required", Scene::PremiumRequired),
         ("home", Scene::Home),
+        ("home-friday", Scene::HomeFriday),
         ("home-permission", Scene::HomePermission),
         ("launch-intro-glow", Scene::IntroGlow),
         ("launch-intro-click", Scene::IntroClick),
@@ -180,6 +183,7 @@ fn scenes() -> Vec<(&'static str, Scene)> {
         ("search-empty", Scene::SearchEmpty),
         ("search-cached", Scene::CachedSearch),
         ("playback-pending", Scene::PlaybackPending),
+        ("volume-drag", Scene::VolumeDrag),
         ("streaming-refused", Scene::StreamingRefused),
         ("playback-not-connected", Scene::PlaybackNotConnected),
         ("playback-approval", Scene::PlaybackApproval),
@@ -483,7 +487,7 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
                     let BackendCommand::SearchCatalog { respond, .. } = backend.commands.try_recv().unwrap() else { panic!("search request") };
                     respond.send(Ok(super::gallery_results())).unwrap();
                 }
-                Scene::Home | Scene::HomePermission | Scene::IntroGlow | Scene::IntroClick | Scene::IntroOpen => {
+                Scene::Home | Scene::HomeFriday | Scene::HomePermission | Scene::IntroGlow | Scene::IntroClick | Scene::IntroOpen => {
                     workspace.navigate(Route::Home, cx);
                     let BackendCommand::LoadHome { respond, .. } = backend.commands.try_recv().unwrap() else { panic!("home request") };
                     let BackendCommand::LoadNewReleases { respond: releases } = backend.commands.try_recv().unwrap() else { panic!("new releases request") };
@@ -521,7 +525,7 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
                             },
                             description: Some(description.to_owned()),
                         };
-                        let mixes = model::HomeMixes {
+                        let mut mixes = model::HomeMixes {
                             made_for_you: vec![
                                 mix("glaive Mix", "glaive, Ericdoa, 2hollis and more", "37i9dQZF1E3aaaaaaaaaa1"),
                                 mix("Late night Mix", "Quiet songs for after midnight", "37i9dQZF1E3aaaaaaaaaa2"),
@@ -535,6 +539,10 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
                                 mix("Top mix 4", "Fast, loud, and short", "37i9dQZF1E3aaaaaaaaaa8"),
                             ],
                         };
+                        if matches!(scene, Scene::HomeFriday) {
+                            mixes.made_for_you.insert(0, mix("Release Radar", "Catch all the latest music from artists you follow, plus new singles picked for you.", "37i9dQZEVXbrKVayv60p6J"));
+                            workspace.home.update(cx, |home, cx| home.fixture_friday(true, cx));
+                        }
                         workspace
                             .home
                             .update(cx, |home, cx| home.fixture_mixes(mixes.clone(), cx));
@@ -827,9 +835,28 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
             .unwrap();
             settle(&mut cx, handle.into());
         }
-        Scene::Home | Scene::SettingsPlayback => {
+        Scene::VolumeDrag => {
+            // The slider held at 60%, as while someone drags it.
+            cx.update_window(handle.into(), |_, window, cx| {
+                let slider = window.find("volume-slider").bounds();
+                window.dispatch_event(
+                    MouseDownEvent {
+                        button: MouseButton::Left,
+                        position: point(slider.left() + slider.size.width * 0.6, slider.center().y),
+                        modifiers: Default::default(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+            })
+            .unwrap();
+            settle(&mut cx, handle.into());
+        }
+        Scene::Home | Scene::HomeFriday | Scene::SettingsPlayback => {
             // The pointer over the page, as when someone reaches for the scrollbar.
-            let page = if matches!(scene, Scene::Home) {
+            let page = if matches!(scene, Scene::Home | Scene::HomeFriday) {
                 "home-scroll"
             } else {
                 "settings-page"

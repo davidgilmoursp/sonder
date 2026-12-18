@@ -42,13 +42,32 @@ const MONTHS: &[Month] = &[
         days: &[
             Day {
                 date: "Dec 17, 2026",
-                releases: &[Release {
-                    version: "0.8.107",
-                    notes: &[Note(
-                        New,
-                        "Artist discography now works like Spotify: Popular releases, Albums and Singles and EPs as chips, and Show all for every release, newest first.",
-                    )],
-                }],
+                releases: &[
+                    Release {
+                        version: "0.8.108",
+                        notes: &[
+                            Note(
+                                Better,
+                                "New releases on Home now come from Spotify's own What's New feed: every artist you follow, one request, checked again every half hour.",
+                            ),
+                            Note(
+                                New,
+                                "Hovering Previous or Next on the player bar names the song it goes to. Holding the volume slider shows the level as a percentage.",
+                            ),
+                            Note(
+                                New,
+                                "On Fridays, Home calls out Release Radar as \"Friday drops, picked for you\".",
+                            ),
+                        ],
+                    },
+                    Release {
+                        version: "0.8.107",
+                        notes: &[Note(
+                            New,
+                            "Artist discography now works like Spotify: Popular releases, Albums and Singles and EPs as chips, and Show all for every release, newest first.",
+                        )],
+                    },
+                ],
             },
             Day {
                 date: "Dec 16, 2026",

@@ -26,8 +26,9 @@ use crate::{
 };
 
 const CATALOG_TIMEOUT_SECONDS: u64 = 30;
-/// How long a saved "new from your top artists" answer is reused.
-const NEW_RELEASES_CACHE_SECONDS: u64 = 12 * 60 * 60;
+/// How long a saved "new from artists you follow" answer is reused. It is
+/// one small request, so Home can look again every half hour.
+const NEW_RELEASES_CACHE_SECONDS: u64 = 30 * 60;
 /// Top and followed artists move slowly, so the two Web API requests that name
 /// them are made about once a day.
 const RELEASE_ARTISTS_KEY: &str = "release-artists";
@@ -663,6 +664,9 @@ pub enum BackendEvent {
         current: Track,
         next: Vec<Track>,
     },
+    /// The song Previous would go back to, sent with every context. `None`
+    /// at the start of the queue, where Previous restarts the song.
+    PlaybackPrevious(Option<Track>),
     PlaybackSnapshotLoaded {
         current: Track,
         next: Vec<Track>,
@@ -1097,6 +1101,15 @@ async fn start(
                     .to_vec(),
                 position_ms: snapshot.position_ms,
             })
+            .await;
+        let _ = events
+            .send(BackendEvent::PlaybackPrevious(
+                snapshot
+                    .index
+                    .checked_sub(1)
+                    .and_then(|before| snapshot.tracks.get(before))
+                    .cloned(),
+            ))
             .await;
     }
     let environment_client_id = std::env::var("SPOTIFY_CLIENT_ID").ok();
@@ -4402,6 +4415,15 @@ async fn fresh_new_releases(
     // No per-artist Web API sweep stands in for a missing session: it costs a
     // dozen paced requests. The page asks again once playback has connected.
     let session = session.ok_or(crate::made_for_you::PlaybackNotConnected)?;
+    let cutoff = crate::spotify::release_cutoff(crate::model::NEW_RELEASE_DAYS);
+    // Spotify's own What's New feed: one request, every artist the listener
+    // follows, there when Spotify publishes. The sweep below only stands in
+    // when the feed fails or has nothing, as for an account that follows no one.
+    match crate::release_feed::load(&session, &cutoff, crate::model::NEW_RELEASE_LIMIT).await {
+        Ok(albums) if !albums.is_empty() => return Ok(albums),
+        Ok(_) => log::debug!("new releases: the What's New feed was empty"),
+        Err(error) => log::warn!("new releases: the What's New feed failed: {error:#}"),
+    }
     let artists = saved_or_fetch(
         store,
         RELEASE_ARTISTS_KEY.to_owned(),
@@ -4409,7 +4431,6 @@ async fn fresh_new_releases(
         spotify.release_artist_ids(),
     )
     .await?;
-    let cutoff = crate::spotify::release_cutoff(crate::model::NEW_RELEASE_DAYS);
     crate::made_for_you::session_new_releases(&session, &artists, &cutoff).await
 }
 
@@ -5161,6 +5182,14 @@ async fn send_playback_context(tracks: &[Track], index: usize, events: &EventSen
                 current: current.clone(),
                 next: tracks.get(index + 1..).unwrap_or_default().to_vec(),
             })
+            .await;
+        let _ = events
+            .send(BackendEvent::PlaybackPrevious(
+                index
+                    .checked_sub(1)
+                    .and_then(|before| tracks.get(before))
+                    .cloned(),
+            ))
             .await;
     }
 }

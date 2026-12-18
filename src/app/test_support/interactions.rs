@@ -8271,3 +8271,122 @@ fn show_all_asks_for_the_first_page_lists_newest_first_and_pages_on_scroll() {
     });
     crate::backend::KEEP_LISTENER_REQUESTS.with(|keep| keep.set(false));
 }
+
+fn make_it_friday(fixture: &mut Fixture, friday: bool) {
+    let workspace = fixture.workspace.clone().unwrap();
+    fixture.update(|_, cx| {
+        workspace.upgrade().unwrap().update(cx, |workspace, cx| {
+            workspace
+                .home
+                .update(cx, |home, cx| home.fixture_friday(friday, cx));
+        });
+    });
+    fixture.update(|_, _| {});
+}
+
+fn mixes_with_radar() -> model::HomeMixes {
+    model::HomeMixes {
+        made_for_you: vec![
+            home_mix("Discover Weekly", "37i9dQZEVXcPKZfyZUtnCU"),
+            home_mix("Release Radar", "37i9dQZEVXbrKVayv60p6J"),
+        ],
+        top_mixes: Vec::new(),
+    }
+}
+
+#[test]
+fn friday_calls_out_release_radar_and_opens_it() {
+    let mut fixture = home_with_mixes(Some(mixes_with_radar()));
+    fixture.update(|window, _| {
+        assert!(
+            window.try_find("home-friday").is_none(),
+            "not shown on other days"
+        );
+    });
+    make_it_friday(&mut fixture, true);
+    fixture.update(|window, _| assert!(window.try_find("home-friday").is_some()));
+    fixture.update(|window, cx| window.click("home-friday", cx));
+    assert_eq!(fixture.route(), Route::Playlist);
+}
+
+#[test]
+fn friday_without_release_radar_adds_nothing() {
+    let mut fixture = home_with_mixes(Some(model::HomeMixes {
+        made_for_you: vec![home_mix("Discover Weekly", "37i9dQZEVXcPKZfyZUtnCU")],
+        top_mixes: Vec::new(),
+    }));
+    make_it_friday(&mut fixture, true);
+    fixture.update(|window, _| assert!(window.try_find("home-friday").is_none()));
+}
+
+#[test]
+fn holding_the_volume_slider_shows_the_percentage_and_letting_go_hides_it() {
+    let mut fixture = Fixture::new(false);
+    fixture.update(|window, _| {
+        assert!(window.try_find("volume-percent").is_none());
+    });
+    fixture.update(|window, cx| {
+        let slider = window.find("volume-slider").bounds();
+        window.dispatch_event(
+            MouseDownEvent {
+                button: MouseButton::Left,
+                position: point(slider.left() + slider.size.width * 0.5, slider.center().y),
+                modifiers: Default::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+    fixture.update(|_, _| {});
+    fixture.update(|window, _| {
+        let label = window.find("volume-percent").bounds();
+        let slider = window.find("volume-slider").bounds();
+        assert!(
+            label.bottom() <= slider.top(),
+            "the label sits above the slider"
+        );
+        assert!(label.size.width > px(0.));
+    });
+    fixture.update(|window, cx| {
+        let position = window.find("volume-slider").bounds().center();
+        window.dispatch_event(
+            MouseUpEvent {
+                button: MouseButton::Left,
+                position,
+                modifiers: Default::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+    fixture.update(|_, _| {});
+    fixture.update(|window, _| assert!(window.try_find("volume-percent").is_none()));
+}
+
+#[test]
+fn the_player_knows_the_songs_either_side_for_the_skip_tooltips() {
+    let mut fixture = Fixture::new(false);
+    fixture.player_event(BackendEvent::PlaybackContext {
+        current: track(3),
+        next: vec![track(4), track(5)],
+    });
+    fixture.player_event(BackendEvent::PlaybackPrevious(Some(track(2))));
+    fixture.update(|_, cx| {
+        let player = services::AppServices::player(cx).read(cx);
+        assert_eq!(player.previous_track().unwrap().source_id, "track-2");
+        assert_eq!(player.next_track().unwrap().source_id, "track-4");
+    });
+    // At the start of the queue Previous restarts, so there is no song to name.
+    fixture.player_event(BackendEvent::PlaybackContext {
+        current: track(2),
+        next: vec![track(3)],
+    });
+    fixture.player_event(BackendEvent::PlaybackPrevious(None));
+    fixture.update(|_, cx| {
+        let player = services::AppServices::player(cx).read(cx);
+        assert!(player.previous_track().is_none());
+    });
+}
