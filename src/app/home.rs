@@ -729,7 +729,15 @@ impl HomePage {
             .text_size(rem(14.))
             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
             .text_color(rgb(palette.text_muted))
-            .hover(|style| style.text_color(rgb(palette.text_primary)))
+            .map(|link| {
+                if palette.y2k() {
+                    // A pearl chip.
+                    y2k::button(link.px_3().py_1().rounded_full(), palette, false)
+                        .text_color(rgb(palette.text))
+                } else {
+                    link.hover(|style| style.text_color(rgb(palette.text_primary)))
+                }
+            })
             .child(if self.is_expanded(shelf) {
                 "Show less"
             } else {

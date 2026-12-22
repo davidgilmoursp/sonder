@@ -1525,6 +1525,7 @@ impl ArtistPage {
                             .text_xl()
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .text_color(rgb(palette.text_primary))
+                            .map(|heading| components::heading_face(heading, palette))
                             .child("Discography"),
                     )
                     .child(
@@ -1536,10 +1537,18 @@ impl ArtistPage {
                             .text_sm()
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .text_color(rgb(palette.text_muted))
-                            .hover(|style| {
-                                style
-                                    .bg(rgb(palette.surface_hover))
-                                    .text_color(rgb(palette.text_primary))
+                            .map(|chip| {
+                                if palette.y2k() {
+                                    y2k::button(chip, palette, false)
+                                        .rounded_full()
+                                        .text_color(rgb(palette.text))
+                                } else {
+                                    chip.hover(|style| {
+                                        style
+                                            .bg(rgb(palette.surface_hover))
+                                            .text_color(rgb(palette.text_primary))
+                                    })
+                                }
                             })
                             .child("Show all")
                             .on_click(cx.listener(|this, _, _, cx| this.open_all_releases(cx))),
@@ -1965,6 +1974,9 @@ impl ArtistPage {
                 .text_xl()
                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                 .text_color(rgb(appearance::Appearance::palette(cx).text_primary))
+                .map(|heading| {
+                    components::heading_face(heading, appearance::Appearance::palette(cx))
+                })
                 .child(title)
         };
         if let Some(shelves) = self.releases.shelves.take() {
@@ -2041,6 +2053,9 @@ impl ArtistPage {
                 .text_xl()
                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                 .text_color(rgb(appearance::Appearance::palette(cx).text_primary))
+                .map(|heading| {
+                    components::heading_face(heading, appearance::Appearance::palette(cx))
+                })
                 .child(title)
         };
         div()
@@ -2787,6 +2802,7 @@ impl Render for SearchPage {
                 .text_xl()
                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                 .text_color(rgb(palette.text_primary))
+                .map(|heading| components::heading_face(heading, palette))
                 .child(text)
         };
         let available = (self.content_width / window.rem_size()).max(1.);
@@ -4161,7 +4177,7 @@ fn detail_cover(
             tokens::ALBUM_ARTWORK,
             fallback,
         ))
-        .child(components::cover_ring(radius))
+        .child(components::cover_ring(palette, radius))
 }
 
 fn page_header() -> Div {

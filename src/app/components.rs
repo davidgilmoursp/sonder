@@ -841,7 +841,9 @@ pub(super) fn scrollbar(handle: &(impl gpui_kit::base::ScrollbarHandle + Clone))
 
 /// A faint ring over a cover, so a dark one does not melt into the page. Put
 /// it last in a `relative` frame the size of the cover.
-pub(super) fn cover_ring(radius: Rems) -> Div {
+pub(super) fn cover_ring(palette: CadencePalette, radius: Rems) -> Div {
+    // Y2K's covers carry their own edge, at their own radius.
+    let edge = if palette.y2k() { 0 } else { 0xffffff1f };
     div()
         .absolute()
         .top_0()
@@ -849,7 +851,7 @@ pub(super) fn cover_ring(radius: Rems) -> Div {
         .size_full()
         .rounded(radius)
         .border_1()
-        .border_color(gpui_kit::rgba(0xffffff1f))
+        .border_color(gpui_kit::rgba(edge))
 }
 
 /// A cover that is round only on its left side, for one that sits flush

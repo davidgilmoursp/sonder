@@ -980,7 +980,13 @@ impl Render for LyricsPane {
                 .top_0()
                 .right_0()
                 .bottom_0()
-                .bg(rgb(palette.lyrics_backdrop))
+                // Y2K's page runs on into the sheet, with no step above the
+                // player.
+                .bg(rgb(if palette.y2k() && page {
+                    palette.surface
+                } else {
+                    palette.lyrics_backdrop
+                }))
                 .opacity(arrival)
                 .flex()
                 .flex_col()

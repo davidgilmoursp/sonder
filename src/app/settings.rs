@@ -2091,6 +2091,7 @@ impl Settings {
                     .text_lg()
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                     .text_color(rgb(palette.text_primary))
+                    .map(|heading| components::heading_face(heading, palette))
                     .child(title),
             )
             .child(

@@ -1243,11 +1243,19 @@ impl Render for Toolbar {
                                     .spread_radius(px(2.)),
                                 ])
                             })
-                            .child(components::profile_avatar(
-                                profile_artwork,
-                                components::initials(&profile_name),
-                                window,
-                            ))
+                            .child(match profile_artwork {
+                                None if palette.y2k() => y2k::avatar(
+                                    palette,
+                                    components::initials(&profile_name),
+                                    tokens::AVATAR_SIZE,
+                                )
+                                .into_any_element(),
+                                url => components::profile_avatar(
+                                    url,
+                                    components::initials(&profile_name),
+                                    window,
+                                ),
+                            })
                             .on_click(cx.listener(|this, _, _, cx| {
                                 // A press on the avatar while the menu is open
                                 // already closed it as an outside press.

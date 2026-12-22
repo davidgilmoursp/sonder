@@ -197,7 +197,10 @@ impl Render for ArtistHeader {
                                     tokens::ARTIST_ARTWORK,
                                     CadenceIcon::Person,
                                 ))
-                                .child(components::cover_ring(tokens::ARTIST_ARTWORK.radius)),
+                                .child(components::cover_ring(
+                                    palette,
+                                    tokens::ARTIST_ARTWORK.radius,
+                                )),
                         ),
                 )
                 .child(
@@ -219,6 +222,7 @@ impl Render for ArtistHeader {
                         .line_height(unit(2.75 + 2. * NAME_LEAD))
                         .font_weight(name_weight())
                         .text_color(rgb(palette.text_primary))
+                        .when(palette.y2k(), |name| name.font_family(y2k::FONT_WIDE))
                         .child(self.name.clone()),
                 )
                 .child(

@@ -734,6 +734,21 @@ pub(super) fn page_fade(palette: CadencePalette) -> Div {
         ))
 }
 
+/// The listener's initials on a candy disc, where Spotify has no picture.
+pub(super) fn avatar(palette: CadencePalette, initials: String, size: Rems) -> Div {
+    candy(div(), palette)
+        .size(size)
+        .flex_none()
+        .rounded_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .font_weight(FontWeight::BOLD)
+        .text_size(size * 0.34)
+        .text_color(rgb(palette.accent_glyph))
+        .child(initials)
+}
+
 /// The knob of a switch.
 pub(super) const fn switch_thumb(dark: bool) -> u32 {
     if dark { 0xF1F6F9 } else { 0xFFFFFF }

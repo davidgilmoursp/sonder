@@ -166,7 +166,8 @@ fn apply_palette_to_theme_colors(palette: CadencePalette, colors: &mut ThemeColo
     if palette.y2k() {
         colors.primary = rgb(palette.accent).into();
         colors.primary_foreground = rgb(palette.accent_glyph).into();
-        colors.switch = rgb(palette.control_hover).into();
+        // An "off" track has to show on a pearl card.
+        colors.switch = rgb(palette.text_muted).opacity(0.5).into();
         colors.switch_thumb = rgb(y2k::switch_thumb(palette.dark)).into();
     }
 }

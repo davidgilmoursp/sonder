@@ -304,7 +304,14 @@ impl PlayerBar {
                     let cache = services::AppServices::image_cache(cx);
                     // Deferred, like the menus, so it paints over the bar's own top
                     // line and the page above instead of being cut at the bar's edge.
-                    wrapper.child(deferred(skip_card(id, palette, &cache, track)).with_priority(1))
+                    // Y2K's card clears the whole pill, not only the button.
+                    let lift = match (palette.y2k(), size.0 >= 2.25) {
+                        (false, _) => Rems(0.5),
+                        (true, true) => Rems(2.25),
+                        (true, false) => Rems(6.),
+                    };
+                    let card = skip_card(id, palette, &cache, track, size / 2., lift);
+                    wrapper.child(deferred(card).with_priority(1))
                 },
             )
             .into_any_element()
@@ -728,15 +735,17 @@ fn skip_card(
     palette: CadencePalette,
     cache: &Entity<image_cache::BoundedImageCache>,
     track: &model::Track,
+    button_centre: Rems,
+    lift: Rems,
 ) -> impl IntoElement {
     div()
         .id(format!("{id}-card"))
         .test_support()
         .absolute()
         .bottom_full()
-        .mb_2()
-        // Centred on the 2.5rem button.
-        .left(Rems(1.25) - SKIP_CARD_WIDTH / 2.)
+        .mb(lift)
+        // Centred on the button.
+        .left(button_centre - SKIP_CARD_WIDTH / 2.)
         .w(SKIP_CARD_WIDTH)
         .flex()
         .items_center()
