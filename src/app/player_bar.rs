@@ -1208,7 +1208,7 @@ impl QueueDrawer {
                     .justify_between()
                     .mb_6()
                     .child(
-                        div()
+                        components::heading_face(div(), palette)
                             .text_size(tokens::DRAWER_TITLE_TEXT)
                             .font_weight(gpui_kit::FontWeight::MEDIUM)
                             .text_color(rgb(palette.text_primary))

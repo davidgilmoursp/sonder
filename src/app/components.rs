@@ -1099,6 +1099,20 @@ pub(super) fn page_title(palette: CadencePalette, title: impl Into<SharedString>
         .child(title.into())
 }
 
+/// The title beside a playlist's or album's cover. In a narrow window Y2K
+/// keeps its normal width: the wide cut breaks a long name after its first
+/// word.
+pub(super) fn hero_title(
+    palette: CadencePalette,
+    title: impl Into<SharedString>,
+    window: &Window,
+) -> Div {
+    page_title(palette, title).when(
+        palette.y2k() && is_compact_content_layout(window),
+        |title| title.font_family(y2k::FONT),
+    )
+}
+
 /// The subtitle line under a page title.
 pub(super) fn page_detail(palette: CadencePalette, detail: impl Into<SharedString>) -> Div {
     div()

@@ -566,7 +566,7 @@ impl ProfilePage {
                     .flex_1()
                     .min_w_0()
                     .child(
-                        div()
+                        components::heading_face(div(), palette)
                             .text_size(Rems(2.125))
                             .line_height(relative(1.1))
                             .font_weight(gpui_kit::FontWeight::BOLD)
@@ -780,15 +780,16 @@ fn stat_basis(compact: bool) -> gpui_kit::Length {
 
 /// The shell every section sits in.
 fn card(palette: CadencePalette) -> Div {
-    div()
+    let card = div()
         .rounded_2xl()
         .px_5()
         .py(Rems(1.125))
-        .bg(rgb(palette.card))
+        .bg(rgb(palette.card));
+    components::card_material(card, palette)
 }
 
 fn card_title(palette: CadencePalette, title: &'static str) -> Div {
-    div()
+    components::heading_face(div(), palette)
         .text_size(Rems(1.1875))
         .font_weight(gpui_kit::FontWeight::BOLD)
         .text_color(rgb(palette.text_primary))

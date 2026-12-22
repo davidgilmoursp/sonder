@@ -156,6 +156,9 @@ impl Render for ArtistHeader {
         };
         let rem = window.rem_size();
         let unit = |value: f32| Rems(value).to_pixels(rem);
+        let hero_width = (self.viewport_width - NAME_LEFT.to_pixels(rem) - unit(2.))
+            .max(unit(1.))
+            .min(unit(44.));
         let end = self.target_bounds.unwrap_or(Bounds::new(
             self.origin + point(unit(25.), unit(1.25)),
             size(unit(10.), unit(2.)),
@@ -214,15 +217,17 @@ impl Render for ArtistHeader {
                                 - hero_scroll,
                         )
                         .opacity(hero_opacity)
-                        .w((self.viewport_width - NAME_LEFT.to_pixels(rem) - unit(2.))
-                            .max(unit(1.))
-                            .min(unit(44.)))
+                        .w(hero_width)
                         .truncate()
                         .text_size(px(40.) * (rem / px(16.)))
                         .line_height(unit(2.75 + 2. * NAME_LEAD))
                         .font_weight(name_weight())
                         .text_color(rgb(palette.text_primary))
-                        .when(palette.y2k(), |name| name.font_family(y2k::FONT_WIDE))
+                        // The wide cut only where it has room to spare: in a
+                        // narrow column it would cut the name far shorter.
+                        .when(palette.y2k() && hero_width >= unit(28.), |name| {
+                            name.font_family(y2k::FONT_WIDE)
+                        })
                         .child(self.name.clone()),
                 )
                 .child(

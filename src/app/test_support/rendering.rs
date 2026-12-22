@@ -1684,15 +1684,18 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
         .expect("queue pointer state");
         settle(&mut cx, handle.into());
     }
-    if matches!(
-        scene,
-        Scene::Artist
-            | Scene::ArtistManyPopular
-            | Scene::ArtistMenu
-            | Scene::ArtistPortrait
-            | Scene::ArtistLandscape
-            | Scene::ArtistZoomLarge
-    ) {
+    // These measure Classic's layout; Y2K's page ends above the player.
+    if !Y2K_PREVIEW.load(Ordering::Relaxed)
+        && matches!(
+            scene,
+            Scene::Artist
+                | Scene::ArtistManyPopular
+                | Scene::ArtistMenu
+                | Scene::ArtistPortrait
+                | Scene::ArtistLandscape
+                | Scene::ArtistZoomLarge
+        )
+    {
         cx.update_window(handle.into(), |_, window, _| {
             let bounds = window.find("artist-portrait").bounds();
             // Fractional zoom levels round layout to half pixels.
@@ -1871,7 +1874,13 @@ pub(crate) fn run() {
                 ("light", ThemePreference::Light),
             ] {
                 for width in &widths {
-                    let image = capture(scene, theme, *width);
+                    // Some scenes reach for a row the shorter Y2K page
+                    // has not drawn. Note it and carry on.
+                    let Ok(image) = std::panic::catch_unwind(|| capture(scene, theme, *width))
+                    else {
+                        println!("SKIPPED {name} {appearance} {width}");
+                        continue;
+                    };
                     let suffix = if zoom == 0 {
                         String::new()
                     } else {

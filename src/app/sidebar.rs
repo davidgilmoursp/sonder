@@ -1319,7 +1319,11 @@ impl Sidebar {
             .justify_center()
             .border_1()
             .border_dashed()
-            .border_color(rgb(palette.border))
+            .border_color(if palette.y2k() {
+                y2k::edge(palette)
+            } else {
+                rgb(palette.border)
+            })
             .text_size(tokens::BODY_TEXT)
             .font_weight(gpui_kit::FontWeight::MEDIUM)
             .text_color(rgb(palette.text_muted))

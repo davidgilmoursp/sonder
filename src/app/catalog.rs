@@ -3005,7 +3005,7 @@ impl PlaylistPage {
     }
 
     /// The cover, title and buttons the page opens with.
-    fn header(&self, cx: &mut Context<Self>) -> Div {
+    fn header(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let pinned = self
             .selected
             .as_ref()
@@ -3095,7 +3095,7 @@ impl PlaylistPage {
                     .items_start()
                     .gap_2()
                     .child(
-                        components::page_title(palette, name)
+                        components::hero_title(palette, name, window)
                             .w_full()
                             .text_ellipsis()
                             .line_clamp(2),
@@ -3170,7 +3170,7 @@ impl PlaylistPage {
                 .px_8()
                 .pt(DETAIL_HEADER_PADDING + tokens::TOOLBAR_HEIGHT)
                 .children(wash)
-                .child(self.header(cx))
+                .child(self.header(window, cx))
                 .into_any_element();
         }
         if index == 1 {
@@ -3269,7 +3269,7 @@ impl Render for PlaylistPage {
                 .text_color(rgb(palette.text))
                 .pt(DETAIL_HEADER_PADDING + tokens::TOOLBAR_HEIGHT)
                 .children(wash)
-                .child(self.header(cx))
+                .child(self.header(window, cx))
                 .child(
                     div()
                         .flex_1()
@@ -3678,7 +3678,7 @@ impl AlbumPage {
     }
 
     /// The cover, title and buttons the page opens with.
-    fn header(&self, cx: &mut Context<Self>) -> Div {
+    fn header(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let name = self
             .album
             .as_ref()
@@ -3863,9 +3863,15 @@ impl AlbumPage {
                     .flex_col()
                     .items_start()
                     .gap_2()
+                    // Y2K's wide cut runs out of a narrow column, so there the
+                    // name wraps onto a second line instead.
+                    .when(palette.y2k(), |column| column.flex_1().min_w_0())
                     .child(
-                        components::page_title(palette, name)
-                            .font_weight(gpui_kit::FontWeight::BOLD),
+                        components::hero_title(palette, name, window)
+                            .font_weight(gpui_kit::FontWeight::BOLD)
+                            .when(palette.y2k(), |title| {
+                                title.w_full().text_ellipsis().line_clamp(2)
+                            }),
                     )
                     .child(detail)
                     .child(
@@ -3909,7 +3915,7 @@ impl AlbumPage {
                 .px_8()
                 .pt(DETAIL_HEADER_PADDING + tokens::TOOLBAR_HEIGHT)
                 .children(wash)
-                .child(self.header(cx))
+                .child(self.header(window, cx))
                 .into_any_element();
         }
         if index == 1 {
@@ -3999,7 +4005,7 @@ impl Render for AlbumPage {
                 .text_color(rgb(palette.text))
                 .pt(DETAIL_HEADER_PADDING + tokens::TOOLBAR_HEIGHT)
                 .children(wash)
-                .child(self.header(cx))
+                .child(self.header(window, cx))
                 .child(content)
                 .into_any_element();
         }
