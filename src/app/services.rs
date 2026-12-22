@@ -501,6 +501,15 @@ impl AppServices {
             .map(|store| store.set_theme_preference(preference))
     }
 
+    pub(super) fn set_theme_style(style: ThemeStyle, cx: &mut App) -> Option<anyhow::Result<()>> {
+        let services = cx.global_mut::<Self>();
+        services.preferences.theme_style = style;
+        services
+            .store
+            .as_mut()
+            .map(|store| store.set_theme_style(style))
+    }
+
     pub(super) fn set_sidebar_collapsed(
         collapsed: bool,
         cx: &mut App,

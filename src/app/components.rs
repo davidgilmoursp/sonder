@@ -206,6 +206,9 @@ pub(super) fn text_field_frame(
         .border_1()
         .border_color(rgb(palette.border))
         .bg(rgb(palette.surface))
+        .when(palette.y2k(), |frame| {
+            y2k::well(frame, palette).rounded_full()
+        })
         .when(focused, |frame| {
             frame
                 .border_color(rgb(palette.focus_ring))
@@ -324,9 +327,13 @@ pub(super) fn pill(
     } else {
         rgb(palette.control_hover)
     };
-    pill_surface(palette, filled_button(palette, id), primary)
-        .hover(move |style| style.bg(hover_background))
-        .child(label.into())
+    let surface = pill_surface(palette, filled_button(palette, id), primary);
+    let button = if palette.y2k() {
+        y2k::button(surface, palette, primary)
+    } else {
+        surface.hover(move |style| style.bg(hover_background))
+    };
+    button.child(label.into())
 }
 
 /// A [`pill`] with a glyph before its label.
@@ -338,14 +345,19 @@ pub(super) fn icon_pill(
     primary: bool,
 ) -> Stateful<Div> {
     let (hover_background, foreground) = if primary {
-        (rgb(palette.accent_hover), palette.surface)
+        (rgb(palette.accent_hover), palette.on_fill(palette.surface))
     } else {
         (rgb(palette.control_hover), palette.text_primary)
     };
-    pill_surface(palette, filled_button(palette, id), primary)
+    let surface = pill_surface(palette, filled_button(palette, id), primary)
         .gap_1p5()
-        .pl_3()
-        .hover(move |style| style.bg(hover_background))
+        .pl_3();
+    let button = if palette.y2k() {
+        y2k::button(surface, palette, primary)
+    } else {
+        surface.hover(move |style| style.bg(hover_background))
+    };
+    button
         .child(icon(glyph, Rems(1.), foreground))
         .child(label.into())
 }
@@ -358,12 +370,15 @@ pub(super) fn pending_pill(
     label: impl Into<SharedString>,
 ) -> Stateful<Div> {
     let frame = div().id(id).flex().items_center().justify_center();
-    pill_surface(palette, frame, true).child(label.into())
+    let surface = pill_surface(palette, frame, true);
+    surface
+        .when(palette.y2k(), |surface| y2k::candy(surface, palette))
+        .child(label.into())
 }
 
 fn pill_surface(palette: CadencePalette, frame: Stateful<Div>, primary: bool) -> Stateful<Div> {
     let (background, foreground) = if primary {
-        (rgb(palette.text_primary), rgb(palette.surface))
+        (rgb(palette.accent), rgb(palette.on_fill(palette.surface)))
     } else {
         (rgb(palette.control), rgb(palette.text_primary))
     };
@@ -428,13 +443,75 @@ pub(super) fn menu_item(
 
 /// The round Play button an album or playlist page opens with.
 pub(super) fn play_circle(palette: CadencePalette, id: impl Into<ElementId>) -> Stateful<Div> {
-    filled_button(palette, id)
+    let circle = filled_button(palette, id)
         .size_12()
         .flex_none()
-        .rounded_full()
-        .bg(rgb(palette.text_primary))
-        .hover(|style| style.bg(rgb(palette.accent_hover)))
-        .child(icon(CadenceIcon::Play, Rems(1.25), palette.surface))
+        .rounded_full();
+    accent_surface(circle, palette, |style| style.bg(rgb(palette.accent_hover))).child(icon(
+        CadenceIcon::Play,
+        Rems(1.25),
+        palette.on_fill(palette.surface),
+    ))
+}
+
+/// The fill of a primary control: Classic's solid ink with its own `hover`, or
+/// Y2K's candy. Sets the hover style, so the caller must not.
+pub(super) fn accent_surface(
+    element: Stateful<Div>,
+    palette: CadencePalette,
+    hover: impl FnOnce(gpui_kit::StyleRefinement) -> gpui_kit::StyleRefinement,
+) -> Stateful<Div> {
+    if palette.y2k() {
+        y2k::button(element, palette, true)
+    } else {
+        element.bg(rgb(palette.accent)).hover(hover)
+    }
+}
+
+/// The same fill for something that does not answer the pointer: a slider's
+/// filled part, a badge, a progress bar.
+pub(super) fn accent_fill<E: Styled>(element: E, palette: CadencePalette) -> E {
+    if palette.y2k() {
+        y2k::candy(element, palette)
+    } else {
+        element.bg(rgb(palette.accent))
+    }
+}
+
+/// In Y2K, turns a flat card into a pearl one. Classic's card is untouched.
+pub(super) fn card_material<E: Styled>(element: E, palette: CadencePalette) -> E {
+    if palette.y2k() {
+        y2k::pearl(element, palette)
+    } else {
+        element
+    }
+}
+
+/// In Y2K, the surface of a dialog. Classic's is untouched.
+pub(super) fn dialog_material<E: Styled>(element: E, palette: CadencePalette) -> E {
+    if palette.y2k() {
+        y2k::pop(element, palette)
+    } else {
+        element
+    }
+}
+
+/// In Y2K, the groove of a slider or a field. Classic's is untouched.
+pub(super) fn well_material<E: Styled>(element: E, palette: CadencePalette) -> E {
+    if palette.y2k() {
+        y2k::well(element, palette)
+    } else {
+        element
+    }
+}
+
+/// In Y2K, the wide heading cut. Classic's heading is untouched.
+pub(super) fn heading_face<E: Styled>(element: E, palette: CadencePalette) -> E {
+    if palette.y2k() {
+        y2k::heading(element)
+    } else {
+        element
+    }
 }
 
 /// The "…" beside it, which opens the page's other actions. It stays lit
@@ -444,7 +521,7 @@ pub(super) fn more_button(
     id: impl Into<ElementId>,
     open: bool,
 ) -> Stateful<Div> {
-    filled_button(palette, id)
+    let circle = filled_button(palette, id)
         .size_12()
         .flex_none()
         .rounded_full()
@@ -452,13 +529,17 @@ pub(super) fn more_button(
             palette.control_hover
         } else {
             palette.control
-        }))
-        .hover(|style| style.bg(rgb(palette.control_hover)))
-        .child(icon(
-            CadenceIcon::More,
-            tokens::CONTROL_ICON,
-            palette.text_primary,
-        ))
+        }));
+    let circle = if palette.y2k() {
+        y2k::button(circle, palette, false)
+    } else {
+        circle.hover(|style| style.bg(rgb(palette.control_hover)))
+    };
+    circle.child(icon(
+        CadenceIcon::More,
+        tokens::CONTROL_ICON,
+        palette.text_primary,
+    ))
 }
 
 /// A row in a page's "…" menu, laid out like the rows of a song's menu.
@@ -556,7 +637,7 @@ pub(super) fn settings_button(
     id: impl Into<ElementId>,
     label: &'static str,
 ) -> Stateful<Div> {
-    filled_button(palette, id)
+    let button = filled_button(palette, id)
         .h_10()
         .px_3p5()
         .rounded(tokens::CONTROL_RADIUS)
@@ -565,9 +646,13 @@ pub(super) fn settings_button(
         .bg(rgb(palette.surface))
         .text_size(tokens::BODY_TEXT)
         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-        .text_color(rgb(palette.text_primary))
-        .hover(|style| style.bg(rgb(palette.control_hover)))
-        .child(label)
+        .text_color(rgb(palette.text_primary));
+    let button = if palette.y2k() {
+        y2k::button(button.rounded_full(), palette, false)
+    } else {
+        button.hover(|style| style.bg(rgb(palette.control_hover)))
+    };
+    button.child(label)
 }
 
 /// A square outlined button with only an icon, named by its tooltip. It sits
@@ -578,14 +663,19 @@ pub(super) fn outlined_icon_button(
     glyph: CadenceIcon,
     label: &'static str,
 ) -> Stateful<Div> {
-    filled_button(palette, id)
+    let button = filled_button(palette, id)
         .size_10()
         .flex_none()
         .rounded(tokens::CONTROL_RADIUS)
         .border_1()
         .border_color(rgb(palette.border))
-        .bg(rgb(palette.surface))
-        .hover(|style| style.bg(rgb(palette.control_hover)))
+        .bg(rgb(palette.surface));
+    let button = if palette.y2k() {
+        y2k::button(button.rounded_full(), palette, false)
+    } else {
+        button.hover(|style| style.bg(rgb(palette.control_hover)))
+    };
+    button
         .tooltip(move |window, cx| {
             gpui_kit::component::tooltip::Tooltip::new(label).build(window, cx)
         })
@@ -595,7 +685,14 @@ pub(super) fn outlined_icon_button(
 /// Static translucent materials reuse the already-blurred artist backdrop;
 /// no per-frame blur pass, animation, or image allocation is needed.
 fn glass_frame(frame: Div, palette: CadencePalette, menu: bool) -> Div {
-    let light = palette.canvas == CadencePalette::LIGHT.canvas;
+    if palette.y2k() {
+        return if menu {
+            y2k::pop(frame, palette).rounded_2xl()
+        } else {
+            y2k::well(frame, palette).rounded_full()
+        };
+    }
+    let light = !palette.dark;
     let (top, bottom, rim) = match (light, menu) {
         (true, _) => (0xFFFFFFEE, 0xF2F0EDE0, 0xFFFFFFCC),
         (false, true) => (0x38363EEB, 0x26252BE8, 0xFFFFFF44),
@@ -832,6 +929,26 @@ fn shaped_artwork(
     shape: CoverShape,
 ) -> gpui_kit::AnyElement {
     let flush_right = shape == CoverShape::FlushRight;
+    let artwork_size = if palette.y2k() {
+        tokens::ArtworkSize {
+            radius: match shape {
+                CoverShape::Fluid => Rems(artwork_size.radius.0 * 1.5),
+                _ => y2k::cover_radius(artwork_size.radius, artwork_size.size),
+            },
+            ..artwork_size
+        }
+    } else {
+        artwork_size
+    };
+    // A fluid cover's size is its parent's, so it takes the large cover's rim.
+    let gloss = palette.y2k().then(|| {
+        let size = if shape == CoverShape::Fluid {
+            Rems(12.)
+        } else {
+            artwork_size.size
+        };
+        y2k::cover_gloss(artwork_size.radius, size)
+    });
     let frame = if shape == CoverShape::Fluid {
         div().w_full().aspect_square().relative().overflow_hidden()
     } else {
@@ -915,6 +1032,7 @@ fn shaped_artwork(
                 .inset_0()
                 .size_full(),
             )
+            .children(gloss)
             .into_any_element()
     } else {
         frame
@@ -927,6 +1045,8 @@ fn shaped_artwork(
                 artwork_size.size * 0.3,
                 palette.text_primary,
             ))
+            .relative()
+            .children(gloss)
             .into_any_element()
     }
 }
@@ -963,6 +1083,7 @@ pub(super) fn page_title(palette: CadencePalette, title: impl Into<SharedString>
         .line_height(tokens::PAGE_TITLE_LINE_HEIGHT)
         .font_weight(gpui_kit::FontWeight::MEDIUM)
         .text_color(rgb(palette.text_primary))
+        .map(|heading| heading_face(heading, palette))
         .child(title.into())
 }
 
@@ -1016,6 +1137,13 @@ pub(super) fn solid_menu_surface(palette: CadencePalette) -> Div {
         .shadow_md()
         .text_color(rgb(palette.text))
         .text_size(tokens::BODY_TEXT)
+        .map(|menu| {
+            if palette.y2k() {
+                y2k::pop(menu, palette).rounded(tokens::PANEL_RADIUS)
+            } else {
+                menu
+            }
+        })
 }
 
 /// Static placeholders have no shimmer timer and disappear when data arrives.

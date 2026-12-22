@@ -18,6 +18,12 @@ pub(super) fn sidebar_spring() -> Transition {
     Transition::Spring(Spring::visual(SIDEBAR_SETTLE, 0.).unwrap_or_default())
 }
 
+/// The Y2K sidebar tab sliding to the row now selected: a spring with no
+/// bounce that settles in about 240ms.
+pub(super) fn tab_spring() -> Transition {
+    Transition::Spring(Spring::visual(Duration::from_millis(240), 0.).unwrap_or_default())
+}
+
 /// Lyrics moving on to the next line: a spring with no bounce that is
 /// 90% of the way there in 260ms. It carries its speed over
 /// when the next line arrives early.

@@ -582,7 +582,7 @@ impl HomePage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let cache = services::AppServices::image_cache(cx);
-        let dark = palette.canvas == CadencePalette::DARK.canvas;
+        let dark = palette.dark;
         let cover: AnyElement = match (shortcut.url.as_deref(), shortcut.tint) {
             (None, Some(hue)) => div()
                 .size_full()

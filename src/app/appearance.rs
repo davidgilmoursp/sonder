@@ -7,7 +7,10 @@ use gpui_kit::component::theme::ThemeColor;
 /// theme change reaches all of them without any of them going stale.
 pub(super) struct Appearance {
     preference: ThemePreference,
+    style: ThemeStyle,
     palette: CadencePalette,
+    /// The component library's own font, put back when Y2K is left.
+    library_font: Option<SharedString>,
 }
 
 impl gpui_kit::Global for Appearance {}
@@ -18,10 +21,12 @@ impl Appearance {
     /// rather than resetting it to whatever was on disk at launch.
     pub(super) fn attach(window: &mut Window, cx: &mut App) {
         if !cx.has_global::<Self>() {
-            let preference = services::AppServices::preferences(cx).theme;
+            let preferences = services::AppServices::preferences(cx);
             cx.set_global(Self {
-                preference,
-                palette: palette_for(false),
+                preference: preferences.theme,
+                style: preferences.theme_style,
+                palette: palette_for(ThemeStyle::Classic, false),
+                library_font: None,
             });
         }
         let dark_mode = resolve_dark_mode(Self::preference(cx), window.appearance());
@@ -34,6 +39,20 @@ impl Appearance {
 
     pub(super) fn preference(cx: &App) -> ThemePreference {
         cx.global::<Self>().preference
+    }
+
+    pub(super) fn style(cx: &App) -> ThemeStyle {
+        cx.global::<Self>().style
+    }
+
+    /// Changes the look in every open window at once.
+    pub(super) fn set_style(style: ThemeStyle, window: &mut Window, cx: &mut App) {
+        cx.global_mut::<Self>().style = style;
+        apply_dark_mode(
+            resolve_dark_mode(Self::preference(cx), window.appearance()),
+            cx,
+        );
+        cx.refresh_windows();
     }
 
     pub(super) fn set_ui_zoom(zoom: UiZoom, cx: &mut App) -> anyhow::Result<()> {
@@ -73,21 +92,28 @@ impl Appearance {
     }
 }
 
-fn palette_for(dark_mode: bool) -> CadencePalette {
-    if dark_mode {
-        CadencePalette::DARK
-    } else {
-        CadencePalette::LIGHT
+pub(super) fn palette_for(style: ThemeStyle, dark_mode: bool) -> CadencePalette {
+    match (style, dark_mode) {
+        (ThemeStyle::Classic, true) => CadencePalette::DARK,
+        (ThemeStyle::Classic, false) => CadencePalette::LIGHT,
+        (ThemeStyle::Y2k, true) => y2k::DARK,
+        (ThemeStyle::Y2k, false) => y2k::LIGHT,
     }
 }
 
 /// Makes `dark_mode`'s palette the one every view reads and projects it onto
 /// the component library's theme.
 fn apply_dark_mode(dark_mode: bool, cx: &mut App) {
-    let mut palette = palette_for(dark_mode);
-    palette.selection = services::AppServices::preferences(cx)
-        .selection_color
-        .fill(dark_mode);
+    let style = Appearance::style(cx);
+    let mut palette = palette_for(style, dark_mode);
+    // Y2K has its own selection colour; the chosen one waits for Classic.
+    if style == ThemeStyle::Classic {
+        palette.selection = services::AppServices::preferences(cx)
+            .selection_color
+            .fill(dark_mode);
+    } else {
+        y2k::register_fonts(cx);
+    }
     cx.global_mut::<Appearance>().palette = palette;
     let mode = if dark_mode {
         ThemeMode::Dark
@@ -96,8 +122,20 @@ fn apply_dark_mode(dark_mode: bool, cx: &mut App) {
     };
     Theme::change(mode, None, cx);
     let zoom = services::AppServices::preferences(cx).ui_zoom;
+    let font = if palette.y2k() {
+        if cx.global::<Appearance>().library_font.is_none() {
+            let font = cx.global::<Theme>().font_family.clone();
+            cx.global_mut::<Appearance>().library_font = Some(font);
+        }
+        Some(SharedString::new_static(y2k::FONT))
+    } else {
+        cx.global_mut::<Appearance>().library_font.take()
+    };
     Theme::update(cx, |theme| {
         theme.font_size = px(16. * f32::from(zoom.percent()) / 100.);
+        if let Some(font) = font {
+            theme.font_family = font;
+        }
         apply_palette_to_theme_colors(palette, &mut theme.colors)
     });
 }
@@ -125,4 +163,10 @@ fn apply_palette_to_theme_colors(palette: CadencePalette, colors: &mut ThemeColo
     colors.list_hover = rgb(palette.surface_hover).into();
     colors.list_active = rgb(palette.selection).into();
     colors.link = rgb(palette.link).into();
+    if palette.y2k() {
+        colors.primary = rgb(palette.accent).into();
+        colors.primary_foreground = rgb(palette.accent_glyph).into();
+        colors.switch = rgb(palette.control_hover).into();
+        colors.switch_thumb = rgb(y2k::switch_thumb(palette.dark)).into();
+    }
 }

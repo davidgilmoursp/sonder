@@ -178,6 +178,9 @@ impl Workspace {
                 settings::SettingsEvent::SetTheme(preference) => {
                     this.set_theme_preference(*preference, window, cx)
                 }
+                settings::SettingsEvent::SetThemeStyle(style) => {
+                    this.set_theme_style(*style, window, cx)
+                }
                 settings::SettingsEvent::SetZoom(zoom) => {
                     if let Err(error) = appearance::Appearance::set_ui_zoom(*zoom, cx) {
                         this.last_error = Some(format!("Could not save UI zoom: {error}").into());
@@ -512,6 +515,16 @@ impl Workspace {
         cx.notify();
     }
 
+    fn set_theme_style(&mut self, style: ThemeStyle, window: &mut Window, cx: &mut Context<Self>) {
+        appearance::Appearance::set_style(style, window, cx);
+        if let Some(result) = services::AppServices::set_theme_style(style, cx)
+            && let Some(error) = services::preference_save_error("theme", result)
+        {
+            self.last_error = Some(error);
+        }
+        cx.notify();
+    }
+
     /// The page for the route the listener is on.
     fn page(&self) -> AnyElement {
         match self.router.route() {
@@ -808,7 +821,7 @@ impl Render for Workspace {
             .flex()
             .flex_col()
             .bg(rgb(palette.canvas))
-            .font_family("Inter")
+            .font_family(y2k::font_family(palette))
             .text_color(rgb(palette.text))
             .child(smooth_scroll::input(self.wheel_scroll.clone()))
             .child(

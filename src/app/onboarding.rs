@@ -125,7 +125,7 @@ impl Onboarding {
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
                     .bg(rgb(palette.surface))
-                    .font_family("Inter")
+                    .font_family(y2k::font_family(palette))
                     .text_color(rgb(palette.text))
                     .child(
                         div()

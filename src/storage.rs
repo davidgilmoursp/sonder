@@ -20,6 +20,15 @@ pub enum ThemePreference {
     Dark,
 }
 
+/// Which look Sonder wears. Separate from [`ThemePreference`]: each look has a
+/// light and a dark palette.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ThemeStyle {
+    #[default]
+    Classic,
+    Y2k,
+}
+
 /// Spotify's three streaming bitrates. Very high is the default.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum StreamingQuality {
@@ -135,6 +144,7 @@ impl UiZoom {
 pub struct AppPreferences {
     pub sidebar_collapsed: bool,
     pub theme: ThemePreference,
+    pub theme_style: ThemeStyle,
     pub selection_color: SelectionColor,
     pub ui_zoom: UiZoom,
     pub autoplay: bool,
@@ -214,6 +224,7 @@ impl Default for AppPreferences {
         Self {
             sidebar_collapsed: false,
             theme: ThemePreference::default(),
+            theme_style: ThemeStyle::default(),
             selection_color: SelectionColor::default(),
             ui_zoom: UiZoom::default(),
             // Autoplay is on unless the listener turned it off.
@@ -491,6 +502,10 @@ impl Store {
             Some("dark") => ThemePreference::Dark,
             _ => ThemePreference::System,
         };
+        let theme_style = match self.preference("theme_style")?.as_deref() {
+            Some("y2k") => ThemeStyle::Y2k,
+            _ => ThemeStyle::Classic,
+        };
         let autoplay = self.preference("autoplay")?.as_deref() != Some("false");
         let shuffle = self.preference("shuffle")?.as_deref() == Some("true");
         let repeat = crate::model::Repeat::from_saved(self.preference("repeat")?.as_deref());
@@ -544,6 +559,7 @@ impl Store {
             sidebar_collapsed,
             ui_zoom,
             theme,
+            theme_style,
             selection_color: SelectionColor::ALL
                 .into_iter()
                 .find(|color| selection_color.as_deref() == Some(color.name()))
@@ -788,6 +804,14 @@ impl Store {
             ThemePreference::Dark => "dark",
         };
         self.set_preference("theme", value)
+    }
+
+    pub fn set_theme_style(&mut self, style: ThemeStyle) -> Result<()> {
+        let value = match style {
+            ThemeStyle::Classic => "classic",
+            ThemeStyle::Y2k => "y2k",
+        };
+        self.set_preference("theme_style", value)
     }
 
     /// Whether the launch intro is still owed: until it has been played once,
@@ -1753,6 +1777,41 @@ mod tests {
     }
 
     #[test]
+    fn a_new_install_and_an_unknown_theme_style_are_classic() {
+        let mut store = Store::in_memory().unwrap();
+        assert_eq!(
+            store.preferences().unwrap().theme_style,
+            super::ThemeStyle::Classic
+        );
+        store.set_preference("theme_style", "vaporwave").unwrap();
+        assert_eq!(
+            store.preferences().unwrap().theme_style,
+            super::ThemeStyle::Classic
+        );
+    }
+
+    #[test]
+    fn the_theme_style_survives_a_reload() {
+        let directory =
+            std::env::temp_dir().join(format!("sonder-theme-style-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("settings.db");
+        let _ = std::fs::remove_file(&path);
+        for style in [super::ThemeStyle::Y2k, super::ThemeStyle::Classic] {
+            Store::open(&path).unwrap().set_theme_style(style).unwrap();
+            assert_eq!(
+                Store::open(&path)
+                    .unwrap()
+                    .preferences()
+                    .unwrap()
+                    .theme_style,
+                style
+            );
+        }
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
     fn preferences_round_trip() {
         let mut store = Store::in_memory().unwrap();
         assert_eq!(store.preferences().unwrap(), AppPreferences::default());
@@ -1786,6 +1845,7 @@ mod tests {
             AppPreferences {
                 sidebar_collapsed: true,
                 theme: ThemePreference::Dark,
+                theme_style: super::ThemeStyle::Classic,
                 selection_color: super::SelectionColor::default(),
                 ui_zoom: super::UiZoom::default(),
                 autoplay: false,

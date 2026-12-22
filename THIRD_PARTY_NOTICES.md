@@ -56,3 +56,9 @@ and `GPUI-WINDOWS-LICENSE.txt` in Windows binary ZIPs.
 Sonder embeds Inter 3.19 by Rasmus Andersson under the SIL Open Font License
 1.1. The full copyright and license notice is in `assets/fonts/LICENSE.txt`
 in source distributions and `INTER-LICENSE.txt` in Windows binary ZIPs.
+
+## Archivo fonts
+
+The Y2K theme embeds static cuts of Archivo by the Archivo Project Authors
+(<https://github.com/Omnibus-Type/Archivo>) under the SIL Open Font License 1.1.
+The full copyright and license notice is in `assets/fonts/y2k/OFL.txt`.

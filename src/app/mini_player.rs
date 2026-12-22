@@ -319,7 +319,7 @@ impl Render for MiniPlayer {
             .size_full()
             .bg(rgb(palette.surface))
             .text_color(rgb(palette.text))
-            .font_family("Inter")
+            .font_family(y2k::font_family(palette))
             .flex();
         match self.shape {
             Shape::Mini => root

@@ -8,6 +8,7 @@ pub(super) enum SettingsEvent {
     OpenWhatsNew,
     RequestAppChange,
     SetTheme(ThemePreference),
+    SetThemeStyle(ThemeStyle),
     SetZoom(UiZoom),
     SetAutoplay(bool),
     SetNormaliseVolume(bool),
@@ -35,6 +36,8 @@ pub(super) enum SettingsEvent {
 enum SettingsTab {
     /// Appearance, local files and lyrics.
     General,
+    /// The look of the whole app.
+    Themes,
     /// Spotify, Discord and Last.fm.
     Connections,
     /// Playback and the equalizer.
@@ -46,8 +49,9 @@ enum SettingsTab {
 }
 
 impl SettingsTab {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::General,
+        Self::Themes,
         Self::Connections,
         Self::Audio,
         Self::Voice,
@@ -57,6 +61,7 @@ impl SettingsTab {
     fn label(self) -> &'static str {
         match self {
             Self::General => "General",
+            Self::Themes => "Themes",
             Self::Connections => "Connections",
             Self::Audio => "Audio",
             Self::Voice => "Voice",
@@ -998,6 +1003,9 @@ impl Settings {
                     .pr_10()
                     .pt_7()
                     .pb_16()
+                    .when(tab == SettingsTab::Themes, |content| {
+                        content.child(Self::themes_section(palette, cx))
+                    })
                     .when(tab == SettingsTab::General, |content| content
                     .child(
                         div()
@@ -1040,20 +1048,27 @@ impl Settings {
                     .child(div().mt_5().child(components::section_label(palette, "UI zoom"))
                         .child(Self::zoom_scale(palette, preferences.ui_zoom, cx))
                     )
-                    .child(
+                    .child(if palette.y2k() {
+                        // The stored choice is kept for Classic.
+                        div()
+                            .mt_5()
+                            .text_sm()
+                            .text_color(rgb(palette.text_muted))
+                            .child("Y2K uses its own selection color.")
+                    } else {
                         div().mt_5().child(components::section_label(palette, "Selection color"))
                             .child(div().mt_2().flex().flex_wrap().gap_2().children(
                                 SelectionColor::ALL.into_iter().enumerate().map(|(index, color)| {
                                     components::button(palette, ("settings-selection-color", index))
                                         .hover(|style| style.opacity(0.9))
                                         .test_support().h_9().px_3().rounded_lg()
-                                        .bg(rgb(color.fill(palette.canvas == CadencePalette::DARK.canvas)))
+                                        .bg(rgb(color.fill(palette.dark)))
                                         .border_1().border_color(rgb(if preferences.selection_color == color { palette.text_primary } else { palette.border }))
                                         .child(color.name())
                                         .on_click(move |_, window, cx| appearance::Appearance::set_selection_color(color, window, cx))
                                 })
                             ))
-                    )
+                    })
                     .child(
                         div()
                             .mt_5()
@@ -2235,6 +2250,117 @@ impl Settings {
                     ),
                 )
             })
+    }
+
+    fn themes_section(palette: CadencePalette, cx: &mut Context<Self>) -> Div {
+        div()
+            .child(Self::settings_section_header(
+                palette,
+                "Themes",
+                "Change how Sonder looks. Everything works the same.",
+            ))
+            .child(
+                div()
+                    .mt_4()
+                    .flex()
+                    .flex_wrap()
+                    .gap_4()
+                    .child(Self::theme_card(
+                        palette,
+                        "settings-theme-classic",
+                        "Classic",
+                        "Sonder as you know it",
+                        ThemeStyle::Classic,
+                        cx,
+                    ))
+                    .child(Self::theme_card(
+                        palette,
+                        "settings-theme-y2k",
+                        "Y2K",
+                        "Glossy, blue and a little shiny",
+                        ThemeStyle::Y2k,
+                        cx,
+                    )),
+            )
+    }
+
+    /// A theme as one large button: a live miniature of it, drawn in its own
+    /// colours, over its name.
+    fn theme_card(
+        palette: CadencePalette,
+        id: &'static str,
+        name: &'static str,
+        detail: &'static str,
+        style: ThemeStyle,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let selected = appearance::Appearance::style(cx) == style;
+        let card = components::filled_button(palette, id);
+        let card = if palette.y2k() {
+            y2k::button(card, palette, false)
+        } else {
+            card.bg(rgb(palette.surface_raised))
+                .hover(|style| style.bg(rgb(palette.control_hover)))
+        };
+        card.flex_col()
+            .items_start()
+            .gap_3()
+            .p_3()
+            .rounded_2xl()
+            .border_2()
+            .border_color(rgb(if selected {
+                palette.accent
+            } else {
+                palette.border
+            }))
+            .aria_selected(selected)
+            .child(y2k::sample(appearance::palette_for(style, palette.dark)))
+            .child(
+                div()
+                    .w(y2k::SAMPLE_WIDTH)
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(palette.text_primary))
+                                    .child(name),
+                            )
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(rgb(palette.raised_muted()))
+                                    .child(detail),
+                            ),
+                    )
+                    .when(selected, |row| {
+                        row.child(
+                            div()
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .text_sm()
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                .text_color(rgb(palette.text_primary))
+                                .child(components::icon(
+                                    CadenceIcon::Check,
+                                    tokens::MENU_ICON,
+                                    palette.text_primary,
+                                ))
+                                .child("On"),
+                        )
+                    }),
+            )
+            .test_support()
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.emit(SettingsEvent::SetThemeStyle(style));
+            }))
     }
 
     fn appearance_option(

@@ -14,7 +14,7 @@ use crate::{
     spotify::{self, ClientIdSource, valid_client_id},
     storage::{
         AppPreferences, LyricsView, SelectionColor, Store, StreamingQuality, ThemePreference,
-        UiZoom,
+        ThemeStyle, UiZoom,
     },
 };
 use gpui_kit::base::FocusableExt as _;
@@ -102,6 +102,9 @@ const BLOCKING_SCRIM: gpui_kit::Hsla = gpui_kit::Hsla {
 
 #[derive(Clone, Copy)]
 struct CadencePalette {
+    /// The look these colours belong to, and whether it is the dark one.
+    style: ThemeStyle,
+    dark: bool,
     canvas: u32,
     surface: u32,
     /// The lyrics view's ground: a step darker than the page, so it reads as its own place.
@@ -126,10 +129,21 @@ struct CadencePalette {
     link: u32,
     accent_hover: u32,
     on_accent: u32,
+    /// The fill of a primary control. Classic's is its ink, flat; Y2K's is a
+    /// candy gradient from `accent` to `accent_bottom` inside `accent_edge`.
+    accent: u32,
+    accent_bottom: u32,
+    accent_edge: u32,
+    /// Glyphs and words on that fill.
+    accent_glyph: u32,
+    /// Words that mark what is playing, chosen or liked.
+    accent_text: u32,
 }
 
 impl CadencePalette {
     const LIGHT: Self = Self {
+        style: ThemeStyle::Classic,
+        dark: false,
         canvas: 0xFBFAF9,
         surface: 0xFFFFFF,
         lyrics_backdrop: 0xF3F1EE,
@@ -157,9 +171,16 @@ impl CadencePalette {
         link: 0x0066CC,
         accent_hover: 0x121212,
         on_accent: 0xFFFFFF,
+        accent: 0x171717,
+        accent_bottom: 0x171717,
+        accent_edge: 0x171717,
+        accent_glyph: 0xFFFFFF,
+        accent_text: 0x171717,
     };
 
     const DARK: Self = Self {
+        style: ThemeStyle::Classic,
+        dark: true,
         canvas: 0x121212,
         surface: 0x1A1A1A,
         lyrics_backdrop: 0x0F0F0F,
@@ -187,7 +208,48 @@ impl CadencePalette {
         link: 0x2997FF,
         accent_hover: 0xFFFFFF,
         on_accent: 0x171717,
+        accent: 0xF5F3EF,
+        accent_bottom: 0xF5F3EF,
+        accent_edge: 0xF5F3EF,
+        accent_glyph: 0x171717,
+        accent_text: 0xF5F3EF,
     };
+}
+
+impl CadencePalette {
+    /// Whether the Y2K look is on. Views branch on this for its materials and
+    /// shapes; Classic takes the other branch and draws as it always has.
+    fn y2k(self) -> bool {
+        self.style == ThemeStyle::Y2k
+    }
+
+    /// `classic`, or in Y2K the colour of words and glyphs on a candy fill.
+    fn on_fill(self, classic: u32) -> u32 {
+        if self.y2k() {
+            self.accent_glyph
+        } else {
+            classic
+        }
+    }
+
+    /// `classic`, or in Y2K the accent used for words.
+    fn marked(self, classic: u32) -> u32 {
+        if self.y2k() {
+            self.accent_text
+        } else {
+            classic
+        }
+    }
+
+    /// Quiet words on a raised surface. Dark Y2K's slate is too light for its
+    /// muted grey to stay readable at small sizes.
+    fn raised_muted(self) -> u32 {
+        if self.y2k() && self.dark {
+            self.text
+        } else {
+            self.text_muted
+        }
+    }
 }
 
 fn is_dark_appearance(appearance: WindowAppearance) -> bool {
@@ -420,6 +482,7 @@ mod voice_play;
 mod whats_new;
 mod windows;
 mod workspace;
+mod y2k;
 
 pub fn run() {
     bootstrap::run();
