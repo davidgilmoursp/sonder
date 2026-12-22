@@ -205,8 +205,7 @@ fn chip(
         .text_size(tokens::BODY_TEXT)
         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
         .when(selected, |chip| {
-            chip.bg(rgb(palette.text_primary))
-                .text_color(rgb(palette.surface))
+            components::accent_fill(chip, palette).text_color(rgb(palette.on_fill(palette.surface)))
         })
         .when(!selected, |chip| {
             chip.bg(rgb(palette.control))
@@ -459,7 +458,7 @@ impl LinkPopover {
                                         .h_full()
                                         .w(relative(fraction.clamp(0.02, 1.)))
                                         .rounded_full()
-                                        .bg(rgb(palette.text_primary)),
+                                        .map(|fill| components::accent_fill(fill, palette)),
                                 ),
                         )
                     }),
@@ -814,6 +813,7 @@ impl Render for LinkPopover {
             .border_color(rgb(palette.border))
             .bg(rgb(palette.surface))
             .shadow_lg()
+            .map(|card| components::dialog_material(card, palette))
             .text_color(rgb(palette.text))
             .text_size(tokens::BODY_TEXT)
             .child(header)

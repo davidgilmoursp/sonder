@@ -656,6 +656,14 @@ impl RenderOnce for TrackRow {
             .rounded_lg()
             .justify_start()
             .bg(base)
+            // In Y2K the playing row is a pearl capsule.
+            .map(|row| {
+                if palette.y2k() && self.current {
+                    y2k::pearl(row, palette).rounded_full()
+                } else {
+                    row
+                }
+            })
             .when_some(self.on_hover, |row, handler| row.on_hover(handler))
             .child(
                 div()
@@ -698,6 +706,9 @@ impl RenderOnce for TrackRow {
                         .absolute()
                         .inset_0()
                         .rounded_md()
+                        .when(palette.y2k() && self.current, |button| {
+                            y2k::candy(button, palette).rounded_full()
+                        })
                         .when(!self.current, |button| {
                             // The row already provides keyboard activation. The
                             // pointer-only glyph adds no extra Tab stop per track.
@@ -713,7 +724,11 @@ impl RenderOnce for TrackRow {
                                 CadenceIcon::Play
                             },
                             tokens::CONTROL_ICON,
-                            palette.text_primary,
+                            if self.current {
+                                palette.on_fill(palette.text_primary)
+                            } else {
+                                palette.text_primary
+                            },
                         ))
                         .when_some(
                             if self.current {
@@ -760,7 +775,11 @@ impl RenderOnce for TrackRow {
                                 ellipsized_line()
                                     .text_size(tokens::BODY_TEXT)
                                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                    .text_color(rgb(palette.text_primary))
+                                    .text_color(rgb(if self.current {
+                                        palette.marked(palette.text_primary)
+                                    } else {
+                                        palette.text_primary
+                                    }))
                                     .child(self.track.title.clone()),
                             )
                             .child(

@@ -294,6 +294,7 @@ impl Settings {
             .border_1()
             .border_color(rgb(palette.border))
             .bg(rgb(palette.surface_raised))
+            .map(|card| components::card_material(card, palette))
             .p_5()
             .child(
                 div().child(Self::playback_setting_row(
@@ -490,7 +491,7 @@ impl Settings {
                                         .h_full()
                                         .w(relative(fraction.clamp(0., 1.)))
                                         .rounded_full()
-                                        .bg(rgb(palette.text_primary)),
+                                        .map(|fill| components::accent_fill(fill, palette)),
                                 ),
                         )
                     }),
@@ -538,6 +539,7 @@ impl Settings {
             .border_1()
             .border_color(rgb(palette.border))
             .bg(rgb(palette.surface_raised))
+            .map(|card| components::card_material(card, palette))
             .p_5()
             .child(Self::playback_setting_row(
                 palette,
@@ -852,6 +854,7 @@ impl Settings {
             .border_1()
             .border_color(rgb(palette.border))
             .bg(rgb(palette.surface_raised))
+            .map(|card| components::card_material(card, palette))
             .p_5();
         let card = if folders.is_empty() {
             card.child(Self::playback_setting_row(
@@ -1020,6 +1023,7 @@ impl Settings {
                                     .p_1()
                                     .rounded(tokens::CONTAINER_RADIUS)
                                     .bg(rgb(palette.control))
+.map(|track| components::well_material(track, palette))
                                     .flex()
                                     .gap_1()
                                     .child(self.appearance_option(
@@ -1076,6 +1080,7 @@ impl Settings {
                             .border_1()
                             .border_color(rgb(palette.border))
                             .bg(rgb(palette.surface_raised))
+                            .map(|card| components::card_material(card, palette))
                             .p_5()
                             .child(Self::playback_setting_row(
                                 palette,
@@ -1172,6 +1177,7 @@ impl Settings {
                                         .border_1()
                                         .border_color(rgb(palette.border))
                                         .bg(rgb(palette.surface_raised))
+                                        .map(|card| components::card_material(card, palette))
                                         .p_5()
                                         .child(Self::playback_setting_row(
                                             palette,
@@ -1250,6 +1256,7 @@ impl Settings {
                                             .border_1()
                                             .border_color(rgb(palette.border))
                                             .bg(rgb(palette.surface_raised))
+                                            .map(|card| components::card_material(card, palette))
                                             .p_5()
                                             .child(Self::playback_setting_row(
                                                 palette,
@@ -1448,6 +1455,7 @@ impl Settings {
                                     .border_1()
                                     .border_color(rgb(palette.border))
                                     .bg(rgb(palette.surface_raised))
+                                    .map(|card| components::card_material(card, palette))
                                     .p_5()
                                     .child(
                                         div()
@@ -1626,8 +1634,17 @@ impl Settings {
                                 gpui_kit::FontWeight::MEDIUM
                             })
                             .text_color(rgb(palette.text_primary))
-                            .when(selected, |button| button.bg(rgb(palette.selection)))
-                            .hover(|style| style.bg(rgb(palette.control_hover)))
+                            .map(|button| {
+                                if palette.y2k() && selected {
+                                    y2k::button(button, palette, false)
+                                        .rounded_full()
+                                        .text_color(rgb(palette.accent_text))
+                                } else {
+                                    button
+                                        .when(selected, |button| button.bg(rgb(palette.selection)))
+                                        .hover(|style| style.bg(rgb(palette.control_hover)))
+                                }
+                            })
                             .child(tab.label())
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if this.tab != tab {
@@ -1770,6 +1787,7 @@ impl Settings {
             .child(Self::settings_section_header(palette, "Last.fm", "Optionally scrobble what you listen to."))
             .child(div().mt_4().rounded_2xl().border_1().border_color(rgb(palette.border))
                 .bg(rgb(palette.surface_raised)).p_5()
+                .map(|card| components::card_material(card, palette))
                 .child(Self::playback_setting_row(palette, "Scrobble to Last.fm",
                     if config.connected() { "Plays after half the track or four minutes. Retries when offline." } else { "Connect an account below to turn this on." },
                     components::focus_ring_around(palette, &self.lastfm_focus, window, cx,
@@ -1810,6 +1828,7 @@ impl Settings {
             .child(Self::settings_section_header(palette, "Spotify activity", "Let Discord and your other Spotify apps see what you play here."))
             .child(div().mt_4().rounded_2xl().border_1().border_color(rgb(palette.border))
                 .bg(rgb(palette.surface_raised)).p_5()
+                .map(|card| components::card_material(card, palette))
                 .child(Self::playback_setting_row(palette, "Show Sonder on Spotify",
                     "Tells Spotify what you play here, so Discord's Spotify connection and your other Spotify apps can see it. Starting a song here pauses Spotify on your other devices.",
                     components::focus_ring_around(palette, &self.spotify_share_focus, window, cx,
@@ -1845,6 +1864,7 @@ impl Settings {
                     .border_1()
                     .border_color(rgb(palette.border))
                     .bg(rgb(palette.surface_raised))
+                    .map(|card| components::card_material(card, palette))
                     .p_5()
                     .child(Self::version_row(palette, check.as_ref()))
                     .when_some(updater::automatic_install(cx), |card, enabled| {
@@ -2382,6 +2402,12 @@ impl Settings {
                 rgb(palette.selection)
             } else {
                 rgb(palette.control)
+            })
+            .map(|option| match (palette.y2k(), selected) {
+                (true, true) => y2k::pearl(option, palette),
+                // The groove behind shows through.
+                (true, false) => option.bg(gpui_kit::transparent_black()),
+                (false, _) => option,
             })
             .text_sm()
             .font_weight(if selected {

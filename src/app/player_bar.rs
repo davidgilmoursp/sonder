@@ -415,10 +415,13 @@ impl PlayerBar {
                                 "play-toggle-feedback",
                                 components::filled_button(palette, "play-toggle")
                                     .aria_label(if playing { "Pause" } else { "Play" })
-                                    .hover(|style| style.opacity(0.9))
                                     .size_10()
                                     .rounded_full()
-                                    .bg(rgb(palette.text_primary))
+                                    .map(|button| {
+                                        components::accent_surface(button, palette, |style| {
+                                            style.opacity(0.9)
+                                        })
+                                    })
                                     .child(components::icon(
                                         if playing {
                                             CadenceIcon::Pause
@@ -556,12 +559,13 @@ impl PlayerBar {
                                         .h(VOLUME_TRACK_HEIGHT)
                                         .rounded_full()
                                         .bg(rgb(palette.surface_raised))
+                                        .map(|field| components::well_material(field, palette))
                                         .child(
                                             div()
                                                 .h_full()
                                                 .w(VOLUME_SLIDER_WIDTH * volume)
                                                 .rounded_full()
-                                                .bg(rgb(palette.text_primary)),
+                                                .map(|fill| components::accent_fill(fill, palette)),
                                         )
                                         .when(volume_dragging, |track| {
                                             // A small label above the thumb while the
@@ -586,8 +590,14 @@ impl PlayerBar {
                                                             .px_2()
                                                             .py_0p5()
                                                             .rounded_md()
-                                                            .bg(rgb(palette.text_primary))
-                                                            .text_color(rgb(palette.on_accent))
+                                                            .map(|fill| {
+                                                                components::accent_fill(
+                                                                    fill, palette,
+                                                                )
+                                                            })
+                                                            .text_color(rgb(
+                                                                palette.on_fill(palette.on_accent)
+                                                            ))
                                                             .text_xs()
                                                             .font_weight(
                                                                 gpui_kit::FontWeight::SEMIBOLD,
@@ -603,7 +613,9 @@ impl PlayerBar {
                                                 .top(volume_thumb_top)
                                                 .size(VOLUME_THUMB_SIZE)
                                                 .rounded_full()
-                                                .bg(rgb(palette.text_primary))
+                                                .map(|thumb| {
+                                                    components::thumb_material(thumb, palette)
+                                                })
                                                 // Only the line shows at rest; the dot
                                                 // appears while the slider is hovered
                                                 // or being dragged.
@@ -646,6 +658,7 @@ fn skip_card(
         .border_1()
         .border_color(rgb(palette.border))
         .shadow_md()
+        .map(|card| components::dialog_material(card, palette))
         .child(components::artwork(
             palette,
             cache,
@@ -1270,13 +1283,14 @@ impl PlayerBar {
                         .h(track_height)
                         .rounded_full()
                         .bg(rgb(palette.surface_raised))
+                        .map(|track| components::well_material(track, palette))
                         .on_prepaint(move |bounds, _, _| track_bounds.set(bounds))
                         .child(
                             div()
                                 .w(relative(fraction))
                                 .h_full()
                                 .rounded_full()
-                                .bg(rgb(palette.text_primary)),
+                                .map(|fill| components::accent_fill(fill, palette)),
                         )
                         .when(thumb_visible, |track| {
                             track.child(
@@ -1287,7 +1301,7 @@ impl PlayerBar {
                                     .top((track_height - thumb_size) / 2.)
                                     .size(thumb_size)
                                     .rounded_full()
-                                    .bg(rgb(palette.text_primary)),
+                                    .map(|thumb| components::thumb_material(thumb, palette)),
                             )
                         }),
                 )

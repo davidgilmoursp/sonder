@@ -641,7 +641,9 @@ impl HomePage {
                 .top(rem(16.))
                 .size(rem(32.))
                 .rounded_full()
-                .bg(rgb(palette.text_primary))
+                .map(|button| {
+                    components::accent_surface(button, palette, |style| style.opacity(0.9))
+                })
                 .invisible()
                 .group_hover(group.clone(), |style| style.visible())
                 .child(components::icon(
@@ -884,8 +886,15 @@ impl HomePage {
                 .p(rem(14.))
                 .justify_start()
                 .rounded(rem(18.))
-                .bg(rgb(palette.card))
-                .hover(|style| style.bg(rgb(palette.surface_hover)))
+                .map(|banner| {
+                    if palette.y2k() {
+                        y2k::button(banner, palette, true)
+                    } else {
+                        banner
+                            .bg(rgb(palette.card))
+                            .hover(|style| style.bg(rgb(palette.surface_hover)))
+                    }
+                })
                 .child(components::artwork(
                     palette,
                     &cache,
@@ -910,7 +919,7 @@ impl HomePage {
                                 .truncate()
                                 .text_size(rem(20.))
                                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                .text_color(rgb(palette.text_primary))
+                                .text_color(rgb(palette.on_fill(palette.text_primary)))
                                 .child("Friday drops, picked for you"),
                         )
                         .child(
@@ -918,7 +927,7 @@ impl HomePage {
                                 .w_full()
                                 .truncate()
                                 .text_size(rem(14.))
-                                .text_color(rgb(palette.text_muted))
+                                .text_color(rgb(palette.on_fill(palette.text_muted)))
                                 .child(format!(
                                     "Release Radar · {}",
                                     radar.description.clone().unwrap_or_default()
@@ -1040,7 +1049,11 @@ impl HomePage {
                                 .rounded_full()
                                 // Solid, so it still stands out on the row's
                                 // own highlight.
-                                .bg(rgb(palette.text_primary))
+                                .map(|button| {
+                                    components::accent_surface(button, palette, |style| {
+                                        style.opacity(0.9)
+                                    })
+                                })
                                 .child(components::icon(
                                     CadenceIcon::Play,
                                     Rems(0.6875),

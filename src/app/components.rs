@@ -297,6 +297,7 @@ pub(super) fn action_notice_banner(
             .border_color(rgb(palette.border))
             .bg(rgb(palette.surface_raised))
             .shadow_lg()
+            .map(|card| components::dialog_material(card, palette))
             .flex()
             .items_center()
             .gap_2p5()
@@ -475,6 +476,15 @@ pub(super) fn accent_fill<E: Styled>(element: E, palette: CadencePalette) -> E {
         y2k::candy(element, palette)
     } else {
         element.bg(rgb(palette.accent))
+    }
+}
+
+/// A slider's knob: the text colour in Classic, a pearl in Y2K.
+pub(super) fn thumb_material<E: Styled>(element: E, palette: CadencePalette) -> E {
+    if palette.y2k() {
+        y2k::pearl(element, palette)
+    } else {
+        element.bg(rgb(palette.text_primary))
     }
 }
 

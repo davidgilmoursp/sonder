@@ -189,6 +189,7 @@ impl Render for CreditsDialog {
             .border_color(rgb(palette.border))
             .bg(rgb(palette.surface))
             .shadow_lg()
+            .map(|card| components::dialog_material(card, palette))
             .text_color(rgb(palette.text))
             .text_size(tokens::BODY_TEXT)
             .child(

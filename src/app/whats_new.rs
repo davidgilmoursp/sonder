@@ -1673,7 +1673,7 @@ fn day_block(palette: CadencePalette, day: &'static Day, skip: usize) -> Option<
                     .top(Rems(0.3125))
                     .size_2p5()
                     .rounded_full()
-                    .bg(rgb(palette.text_primary)),
+                    .map(|fill| components::accent_fill(fill, palette)),
             )
             .child(
                 div()
@@ -1801,6 +1801,7 @@ impl Render for WhatsNewPage {
                                             .border_1()
                                             .border_color(rgb(palette.border))
                                             .bg(rgb(palette.surface_raised))
+                                            .map(|card| components::card_material(card, palette))
                                             .child(
                                                 div()
                                                     .flex()
@@ -1812,8 +1813,14 @@ impl Render for WhatsNewPage {
                                                             .px_2()
                                                             .py_0p5()
                                                             .rounded_full()
-                                                            .bg(rgb(palette.text_primary))
-                                                            .text_color(rgb(palette.canvas))
+                                                            .map(|fill| {
+                                                                components::accent_fill(
+                                                                    fill, palette,
+                                                                )
+                                                            })
+                                                            .text_color(rgb(
+                                                                palette.on_fill(palette.canvas)
+                                                            ))
                                                             .text_size(tokens::CAPTION_TEXT)
                                                             .font_weight(
                                                                 gpui_kit::FontWeight::SEMIBOLD,

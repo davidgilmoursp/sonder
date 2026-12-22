@@ -157,10 +157,11 @@ impl MiniPlayer {
             .child(
                 components::filled_button(palette, "mini-play")
                     .aria_label(if playing { "Pause" } else { "Play" })
-                    .hover(|style| style.opacity(0.9))
                     .size_10()
                     .rounded_full()
-                    .bg(rgb(palette.text_primary))
+                    .map(|button| {
+                        components::accent_surface(button, palette, |style| style.opacity(0.9))
+                    })
                     .child(components::icon(
                         if playing {
                             CadenceIcon::Pause
@@ -231,7 +232,7 @@ impl MiniPlayer {
                                     .h_full()
                                     .w(relative(fraction))
                                     .rounded_full()
-                                    .bg(rgb(palette.text_primary)),
+                                    .map(|fill| components::accent_fill(fill, palette)),
                             ),
                     )
                     .child(

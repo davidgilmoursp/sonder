@@ -570,6 +570,7 @@ impl Workspace {
             .border_color(rgb(palette.border))
             .bg(rgb(palette.surface_raised))
             .shadow_lg()
+            .map(|card| components::dialog_material(card, palette))
             .flex()
             .flex_col()
             .items_center()

@@ -500,6 +500,7 @@ impl Sidebar {
             .border_1()
             .border_color(rgb(palette.border))
             .bg(rgb(palette.surface_raised))
+            .map(|card| components::card_material(card, palette))
             .child(
                 div()
                     .text_size(tokens::BODY_TEXT)
@@ -523,9 +524,10 @@ impl Sidebar {
                         .w_full()
                         .h_9()
                         .rounded_full()
-                        .bg(rgb(palette.text_primary))
-                        .text_color(rgb(palette.canvas))
-                        .hover(|style| style.opacity(0.9))
+                        .map(|button| {
+                            components::accent_surface(button, palette, |style| style.opacity(0.9))
+                        })
+                        .text_color(rgb(palette.on_fill(palette.canvas)))
                         .text_size(tokens::BODY_TEXT)
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .child(label)
@@ -800,7 +802,7 @@ impl Sidebar {
                                 .top_0()
                                 .size_2()
                                 .rounded_full()
-                                .bg(rgb(palette.text_primary)),
+                                .map(|fill| components::accent_fill(fill, palette)),
                         )
                     }),
             )
@@ -812,8 +814,8 @@ impl Sidebar {
                         .px_2()
                         .py_0p5()
                         .rounded_full()
-                        .bg(rgb(palette.text_primary))
-                        .text_color(rgb(palette.canvas))
+                        .map(|fill| components::accent_fill(fill, palette))
+                        .text_color(rgb(palette.on_fill(palette.canvas)))
                         .text_size(tokens::CAPTION_TEXT)
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .child("New")

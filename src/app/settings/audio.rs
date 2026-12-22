@@ -526,6 +526,7 @@ impl Settings {
                     .border_1()
                     .border_color(rgb(palette.border))
                     .bg(rgb(palette.surface_raised))
+                    .map(|card| components::card_material(card, palette))
                     .p_6()
                     .child(Self::playback_setting_row(
                         palette,

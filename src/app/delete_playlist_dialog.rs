@@ -112,6 +112,7 @@ impl Render for DeletePlaylistDialog {
                         .py_2p5()
                         .rounded(tokens::CONTROL_RADIUS)
                         .bg(rgb(palette.surface_raised))
+                        .map(|field| components::well_material(field, palette))
                         .text_size(tokens::CAPTION_TEXT)
                         .line_height(relative(1.45))
                         .text_color(rgb(palette.text))

@@ -1151,6 +1151,13 @@ impl Render for Toolbar {
                                 "detail-back",
                                 CadenceIcon::ChevronLeft,
                             )
+                            .map(|back| {
+                                if palette.y2k() {
+                                    y2k::pearl(back, palette)
+                                } else {
+                                    back
+                                }
+                            })
                             .test_support()
                             .on_click(cx.listener(
                                 move |_, _, _, cx| {
@@ -1295,6 +1302,7 @@ pub(super) fn spotify_app_change_confirmation(
                 .border_color(rgb(palette.border))
                 .bg(rgb(palette.surface))
                 .shadow_lg()
+                .map(|card| components::dialog_material(card, palette))
                 .child(
                     div()
                         .text_xl()

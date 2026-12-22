@@ -2621,6 +2621,7 @@ impl SearchPage {
                 .gap_3()
                 .rounded_2xl()
                 .bg(rgb(palette.surface_raised))
+                .map(|card| components::card_material(card, palette))
                 .hover(|style| style.bg(rgb(palette.surface_hover)))
                 .child(components::artwork(
                     palette,
