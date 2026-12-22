@@ -14,6 +14,10 @@ Checked 2026-11-24 unless a row says otherwise.
 | Colours, borders, per-corner radii | ✅ | `rounded_tl` etc. Round the element that paints the background. |
 | Box shadows (offset, spread, blur) | ✅ | `GP/style.rs:377` `blur_radius`. Shadows only, not blur of content. |
 | Linear gradients as a background | ✅ | `linear_gradient`, `GP/color.rs:865`. |
+| Inset shadows (gloss, pressed-in wells) | ✅ | `BoxShadow::inset()`, `GP/style.rs:389` in 0.3.9, painted at `style.rs:740`. Checked 2026-12-22. |
+| Gradients with 3+ stops | 🟡 | `colors: [LinearColorStop; 2]`, `GP/color.rs:784`. Stack layers or add inset shadows. Checked 2026-12-22. |
+| Gradient fill on a drawn path | ✅ | `paint_path` takes `impl Into<Background>`, `GP/window.rs:4755` in 0.3.9. Paths have no shadow: stroke a second path instead. Checked 2026-12-22, from source only. |
+| Font width (condensed, expanded) | 🟡 | No `font-stretch` in `GP/style.rs`. Bundle static condensed and expanded font files. Checked 2026-12-22. |
 | Hatch pattern | ✅ | `pattern_slash`, `GP/color.rs:827`. |
 | Animations on any style property | ✅ | `with_animation` plus easings in `GP/elements/animation.rs`: linear, quadratic, ease_in_out, ease_out_quint, bounce, pulsating_between. |
 | Absolute and relative positioning, flex, grid | ✅ | `grid()` exists at `GP/styled.rs:52`; Sonder is flex-based. |
