@@ -586,6 +586,8 @@ mod tests {
 
     #[test]
     fn pointer_position_is_clamped_to_volume_range() {
+        use gpui_kit::{Bounds, size};
+
         // Classic's slider in a 1280 wide window: 120px wide, 144px from the
         // right edge.
         let classic = Bounds::new(

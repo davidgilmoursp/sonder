@@ -6,7 +6,7 @@ use crate::app::{
 };
 use crate::backend::{BackendCommand, BackendEvent};
 use crate::model;
-use crate::storage::{LyricsView, ThemePreference};
+use crate::storage::{LyricsView, ThemePreference, ThemeStyle};
 use gpui_kit::component::Root;
 use gpui_kit::test::{ElementSnapshot, TestWindowExt};
 use gpui_kit::{
@@ -8456,4 +8456,57 @@ fn with_no_song_to_name_the_skip_card_does_not_show_and_shuffle_names_its_pick()
     fixture.update(|window, cx| window.hover("previous", cx));
     fixture.update(|_, _| {});
     fixture.update(|window, _| assert!(window.try_find("previous-card").is_none()));
+}
+
+#[test]
+fn switching_back_from_y2k_restores_classic() {
+    let mut fixture = Fixture::new(true);
+    let look = |fixture: &mut Fixture| {
+        fixture.update(|_, cx| {
+            let palette = appearance::Appearance::palette(cx);
+            (
+                appearance::Appearance::style(cx),
+                palette.canvas,
+                palette.accent,
+                palette.selection,
+            )
+        })
+    };
+    let classic = look(&mut fixture);
+    assert_eq!(classic.0, ThemeStyle::Classic);
+    fixture.update(|window, cx| window.click(("settings-tab", 1usize), cx));
+    fixture.update(|window, cx| window.click("settings-theme-y2k", cx));
+    let y2k = look(&mut fixture);
+    assert_eq!(y2k.0, ThemeStyle::Y2k);
+    assert_ne!((y2k.1, y2k.2), (classic.1, classic.2));
+    fixture.update(|window, cx| window.click("settings-theme-classic", cx));
+    assert_eq!(look(&mut fixture), classic);
+}
+
+#[test]
+fn y2k_asks_for_no_frames_once_the_tab_has_arrived() {
+    let mut fixture = Fixture::new(false);
+    fixture.update(|_, cx| services::AppServices::set_theme_style(ThemeStyle::Y2k, cx));
+    // A paused song, so nothing on screen is meant to move.
+    fixture.play(track(0));
+    let workspace = fixture.workspace.clone().expect("workspace fixture");
+    fixture.update(|_, cx| {
+        workspace
+            .update(cx, |workspace, cx| {
+                workspace.navigate(Route::LikedSongs, cx)
+            })
+            .expect("live workspace");
+    });
+    let frames = |fixture: &mut Fixture, count: usize| {
+        let mut with_work = 0;
+        for _ in 0..count {
+            let work = fixture.update(|window, cx| window.simulate_next_frame(cx));
+            with_work += usize::from(work > 0);
+            fixture.cx.advance_clock(Duration::from_millis(16));
+        }
+        with_work
+    };
+    // The tab slides to its new row and every page arrival finishes.
+    assert!(frames(&mut fixture, 120) > 0, "the tab moves first");
+    assert_eq!(frames(&mut fixture, 30), 0);
 }
