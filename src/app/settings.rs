@@ -1007,7 +1007,11 @@ impl Settings {
                     .pt_7()
                     .pb_16()
                     .when(tab == SettingsTab::Themes, |content| {
-                        content.child(Self::themes_section(palette, cx))
+                        content.child(Self::themes_section(
+                            palette,
+                            theme_sample_scale(window),
+                            cx,
+                        ))
                     })
                     .when(tab == SettingsTab::General, |content| content
                     .child(
@@ -2273,7 +2277,7 @@ impl Settings {
             })
     }
 
-    fn themes_section(palette: CadencePalette, cx: &mut Context<Self>) -> Div {
+    fn themes_section(palette: CadencePalette, scale: f32, cx: &mut Context<Self>) -> Div {
         div()
             .child(Self::settings_section_header(
                 palette,
@@ -2292,6 +2296,7 @@ impl Settings {
                         "Classic",
                         "Sonder as you know it",
                         ThemeStyle::Classic,
+                        scale,
                         cx,
                     ))
                     .child(Self::theme_card(
@@ -2300,6 +2305,7 @@ impl Settings {
                         "Y2K",
                         "Glossy, blue and a little shiny",
                         ThemeStyle::Y2k,
+                        scale,
                         cx,
                     )),
             )
@@ -2313,6 +2319,7 @@ impl Settings {
         name: &'static str,
         detail: &'static str,
         style: ThemeStyle,
+        scale: f32,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let selected = appearance::Appearance::style(cx) == style;
@@ -2335,10 +2342,13 @@ impl Settings {
                 palette.border
             }))
             .aria_selected(selected)
-            .child(y2k::sample(appearance::palette_for(style, palette.dark)))
+            .child(y2k::sample(
+                appearance::palette_for(style, palette.dark),
+                scale,
+            ))
             .child(
                 div()
-                    .w(y2k::SAMPLE_WIDTH)
+                    .w(y2k::SAMPLE_WIDTH * scale)
                     .flex()
                     .items_center()
                     .gap_2()
@@ -2446,6 +2456,25 @@ fn wait_label(remaining: Duration) -> String {
             format!("{hours} hour{}", if hours == 1 { "" } else { "s" })
         }
     }
+}
+
+/// How much to shrink a theme's example so its card stays on the page in a
+/// narrow window or at a large zoom: the room left beside the sidebar and the
+/// tab list, against the example's own width.
+fn theme_sample_scale(window: &Window) -> f32 {
+    let sidebar = if is_compact_content_layout(window) {
+        COMPACT_EXPANDED_SIDEBAR_WIDTH
+    } else {
+        EXPANDED_SIDEBAR_WIDTH
+    };
+    // The sheet's margins, the gap after the tabs, the page's padding and the
+    // card's own.
+    let chrome = 1.25 + 1.5 + 4. + 1.75;
+    let room = window.viewport_size().width / window.rem_size()
+        - sidebar.0
+        - tokens::SETTINGS_NAV_WIDTH.0
+        - chrome;
+    (room / y2k::SAMPLE_WIDTH.0).clamp(0.35, 1.)
 }
 
 #[cfg(test)]

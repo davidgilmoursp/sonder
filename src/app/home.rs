@@ -597,17 +597,16 @@ impl HomePage {
                 .items_center()
                 .justify_center()
                 .child(match (url, tint) {
-                    (None, Some(hue)) => div()
+                    (None, Some(_)) => y2k::candy(div(), palette)
                         .size(inset.size)
                         .rounded(inset.radius)
                         .flex()
                         .items_center()
                         .justify_center()
-                        .bg(tile_tint(hue, dark))
                         .child(components::icon(
                             shortcut.icon,
                             Rems(1.375),
-                            palette.text_primary,
+                            palette.accent_glyph,
                         ))
                         .into_any_element(),
                     _ => components::artwork(palette, &cache, url, inset, shortcut.icon)

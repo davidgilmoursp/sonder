@@ -13,6 +13,11 @@ static Y2K_ZOOM: AtomicU16 = AtomicU16::new(0);
 enum Scene {
     /// Settings on the Themes tab, drawn only by the Y2K preview.
     SettingsThemes,
+    /// The small window in either shape, drawn only by the Y2K preview.
+    Mini(crate::app::mini_player::Shape),
+    /// The dial over an hour-long song, and with no song, for the preview.
+    DialLong,
+    DialEmpty,
     Artist,
     ArtistLoading,
     ArtistDiscography,
@@ -284,6 +289,30 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
     } else {
         820.
     };
+    if let Scene::Mini(shape) = scene {
+        let (width, height) = shape.size();
+        cx.update(super::ready);
+        let handle = cx
+            .open_window(size(px(width), px(height)), |window, cx| {
+                appearance::Appearance::attach(window, cx);
+                services::AppServices::player(cx).update(cx, |player, cx| {
+                    player.handle_backend_event(
+                        BackendEvent::PlaybackSnapshotLoaded {
+                            current: track(0),
+                            next: vec![track(1)],
+                            position_ms: 72_000,
+                        },
+                        cx,
+                    );
+                });
+                cx.new(|cx| crate::app::mini_player::MiniPlayer::new(shape, cx))
+            })
+            .expect("mini player window");
+        settle(&mut cx, handle.into());
+        return cx
+            .capture_screenshot(handle.into())
+            .expect("native Metal screenshot");
+    }
     let mut main_workspace = None;
     let mut _pending_artist_page = None;
     let handle = if matches!(
@@ -751,6 +780,26 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
         });
         handle
     };
+    if matches!(scene, Scene::DialLong | Scene::DialEmpty) {
+        cx.update(|cx| {
+            services::AppServices::player(cx).update(cx, |player, cx| {
+                if matches!(scene, Scene::DialEmpty) {
+                    player.clear(cx);
+                } else {
+                    let mut long = track(0);
+                    long.duration_ms = 3_753_000;
+                    player.handle_backend_event(
+                        BackendEvent::PlaybackSnapshotLoaded {
+                            current: long,
+                            next: Vec::new(),
+                            position_ms: 0,
+                        },
+                        cx,
+                    );
+                }
+            });
+        });
+    }
     cx.update_window(handle.into(), |_, window, _| window.activate_window())
         .expect("activate fixture window");
     settle(&mut cx, handle.into());
@@ -1862,7 +1911,12 @@ pub(crate) fn run() {
         let zoom = list("Y2K_ZOOM").map_or(0, |zoom| zoom.parse().expect("a percentage"));
         Y2K_ZOOM.store(zoom, Ordering::Relaxed);
         let mut all = scenes();
+        use crate::app::mini_player::Shape;
         all.push(("settings-themes", Scene::SettingsThemes));
+        all.push(("mini-player", Scene::Mini(Shape::Mini)));
+        all.push(("mini-strip", Scene::Mini(Shape::Strip)));
+        all.push(("dial-long", Scene::DialLong));
+        all.push(("dial-empty", Scene::DialEmpty));
         for (name, scene) in all {
             if let Some(wanted) = &wanted
                 && !wanted.split(',').any(|wanted| wanted == name)

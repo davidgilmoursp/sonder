@@ -68,7 +68,7 @@ pub(super) const LIGHT: CadencePalette = CadencePalette {
     text_muted: 0x4B5B65,
     border: 0xD2DADE,
     focus_ring: 0x007AA0,
-    danger: 0xC8321F,
+    danger: 0xB42318,
     destructive: 0xB42318,
     on_destructive: 0xFFFFFF,
     scrim: Hsla {
@@ -77,14 +77,14 @@ pub(super) const LIGHT: CadencePalette = CadencePalette {
         l: 0.,
         a: 0.32,
     },
-    link: 0x007AA0,
+    link: 0x006788,
     accent_hover: 0x007AA0,
     on_accent: 0x002F47,
     accent: 0x00B6E1,
     accent_bottom: 0x71CCEB,
     accent_edge: 0x0081B4,
     accent_glyph: 0x002F47,
-    accent_text: 0x007AA0,
+    accent_text: 0x006788,
 };
 
 pub(super) const DARK: CadencePalette = CadencePalette {
@@ -96,16 +96,16 @@ pub(super) const DARK: CadencePalette = CadencePalette {
     surface_raised: 0x2B363D,
     surface_hover: 0x252F36,
     control: 0x2A353C,
-    control_hover: 0x36434B,
+    control_hover: 0x333F47,
     card: 0x2E383F,
-    card_hover: 0x38444C,
+    card_hover: 0x354047,
     selection: 0x053F4E,
     text_primary: 0xF1F6F9,
     text: 0xBBC6CD,
-    text_muted: 0x93A1A9,
+    text_muted: 0xA9B6BE,
     border: 0x353F45,
     focus_ring: 0x00B6E1,
-    danger: 0xF87171,
+    danger: 0xFF9C9C,
     destructive: 0xFF6961,
     on_destructive: 0x171717,
     scrim: Hsla {
@@ -114,14 +114,14 @@ pub(super) const DARK: CadencePalette = CadencePalette {
         l: 0.,
         a: 0.56,
     },
-    link: 0x53BDDF,
+    link: 0x60C6E7,
     accent_hover: 0x71CCEB,
     on_accent: 0x002F47,
     accent: 0x00B6E1,
     accent_bottom: 0x71CCEB,
     accent_edge: 0x0081B4,
     accent_glyph: 0x002F47,
-    accent_text: 0x53BDDF,
+    accent_text: 0x60C6E7,
 };
 
 /// The colours of the materials, which have no Classic counterpart. All but the
@@ -144,9 +144,9 @@ struct Materials {
 fn materials(palette: CadencePalette) -> Materials {
     if palette.dark {
         Materials {
-            pearl_top: 0x3F4950,
+            pearl_top: 0x39434A,
             pearl_bottom: 0x222D34,
-            hover_top: 0x4A555D,
+            hover_top: 0x3D484F,
             hover_bottom: 0x2A363E,
             glow: 0x3152658C,
             shine: 0xFFFFFF33,
@@ -239,6 +239,15 @@ pub(super) fn candy<E: Styled>(element: E, palette: CadencePalette) -> E {
         .border(px(1.5))
         .border_color(rgb(palette.accent_edge))
         .shadow(candy_shadows(palette))
+}
+
+/// Candy whose glow is small enough to stay inside a row that clips it: the
+/// brand mark and the New badge.
+pub(super) fn candy_snug<E: Styled>(element: E, palette: CadencePalette) -> E {
+    let mut shadows = candy_shadows(palette);
+    shadows.pop();
+    shadows.push(shadow(0., 1., 4., (palette.accent << 8) | 0x52));
+    candy(element, palette).shadow(shadows)
 }
 
 /// A groove pressed into the surface: search, tracks, text fields.
@@ -348,7 +357,7 @@ pub(super) fn heading<E: Styled>(element: E) -> E {
 
 /// The brand: a candy disc with a ring in it.
 pub(super) fn brand_mark(palette: CadencePalette, size: Rems) -> Div {
-    candy(div(), palette)
+    candy_snug(div(), palette)
         .size(size)
         .flex_none()
         .rounded_full()
@@ -785,9 +794,95 @@ fn at(x: f32, y: f32, width: f32, height: f32) -> Div {
 pub(super) const SAMPLE_WIDTH: Rems = Rems(19.);
 pub(super) const SAMPLE_HEIGHT: Rems = Rems(10.75);
 
+/// The child laid out and painted with its own rem, which draws a whole
+/// example smaller without giving every measure in it a factor.
+struct AtRem {
+    scale: f32,
+    child: gpui_kit::AnyElement,
+}
+
+impl AtRem {
+    fn with<R>(scale: f32, window: &mut Window, f: impl FnOnce(&mut Window) -> R) -> R {
+        let rem = window.rem_size() * scale;
+        window.with_rem_size(Some(rem), f)
+    }
+}
+
+impl gpui_kit::Element for AtRem {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<gpui_kit::ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&gpui_kit::GlobalElementId>,
+        _: Option<&gpui_kit::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (gpui_kit::LayoutId, ()) {
+        let child = &mut self.child;
+        let id = Self::with(self.scale, window, |window| {
+            child.request_layout(window, cx)
+        });
+        (id, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&gpui_kit::GlobalElementId>,
+        _: Option<&gpui_kit::InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let child = &mut self.child;
+        Self::with(self.scale, window, |window| {
+            child.prepaint(window, cx);
+        });
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&gpui_kit::GlobalElementId>,
+        _: Option<&gpui_kit::InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let child = &mut self.child;
+        Self::with(self.scale, window, |window| child.paint(window, cx));
+    }
+}
+
+impl IntoElement for AtRem {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
 /// A live, miniature window in `palette`'s theme: a sidebar with a selected
-/// row, two shortcut tiles, three covers and a player.
-pub(super) fn sample(palette: CadencePalette) -> Div {
+/// row, two shortcut tiles, three covers and a player. `scale` shrinks it for
+/// a narrow page.
+pub(super) fn sample(palette: CadencePalette, scale: f32) -> impl IntoElement {
+    AtRem {
+        scale,
+        child: full_sample(palette).into_any_element(),
+    }
+}
+
+fn full_sample(palette: CadencePalette) -> Div {
     let frame = div()
         .relative()
         .w(SAMPLE_WIDTH)
@@ -805,7 +900,7 @@ pub(super) fn sample(palette: CadencePalette) -> Div {
 fn classic_sample(frame: Div, palette: CadencePalette) -> Div {
     let tile = |x: f32| {
         [
-            at(x, 0.75, 6.6, 1.75)
+            at(x, 0.75, 6.325, 1.75)
                 .rounded(Rems(0.3))
                 .bg(rgb(palette.card)),
             sample_cover(1, 0.2)
@@ -818,7 +913,13 @@ fn classic_sample(frame: Div, palette: CadencePalette) -> Div {
         ]
     };
     frame
-        .child(at(5., 0., 14., 8.25).bg(rgb(palette.surface)))
+        // gpui does not clip to the frame's rounding, so the surfaces that
+        // reach its corners round them themselves.
+        .child(
+            at(5., 0., 14., 8.25)
+                .rounded_tr(Rems(0.75))
+                .bg(rgb(palette.surface)),
+        )
         .child(at(5., 0., 0.0625, 8.25).bg(rgb(palette.border)))
         .child(bar(0.75, 0.8, 2.6, 0.45, palette.text_primary))
         .child(
@@ -833,7 +934,7 @@ fn classic_sample(frame: Div, palette: CadencePalette) -> Div {
                 .map(|y| bar(0.9, y, 2.9, 0.3, palette.text_muted)),
         )
         .children(tile(5.75))
-        .children(tile(12.6))
+        .children(tile(12.425))
         .children((0..3).map(|index| {
             sample_cover(index, 0.4)
                 .absolute()
@@ -842,7 +943,12 @@ fn classic_sample(frame: Div, palette: CadencePalette) -> Div {
                 .size(Rems(4.1))
         }))
         .child(at(0., 8.25, 19., 0.0625).bg(rgb(palette.border)))
-        .child(at(0., 8.3125, 19., 2.4375).bg(rgb(palette.surface)))
+        .child(
+            at(0., 8.3125, 19., 2.4375)
+                .rounded_bl(Rems(0.75))
+                .rounded_br(Rems(0.75))
+                .bg(rgb(palette.surface)),
+        )
         .child(
             sample_cover(1, 0.3)
                 .absolute()

@@ -832,6 +832,7 @@ impl Sidebar {
             .flex()
             .items_center()
             .gap_3()
+            .relative()
             .pr(NAV_ROW_PAD)
             .bg(fill_color)
             .when(focus_visible, |fill| {
@@ -865,11 +866,30 @@ impl Sidebar {
             .when(unseen, |row| {
                 row.child(
                     div()
-                        .ml_auto()
-                        .px_2()
+                        .map(|badge| {
+                            // Y2K's wider cut leaves the narrow sidebar no
+                            // room for the badge in the row's flow, so there
+                            // it sits against the row's end instead.
+                            if palette.y2k() && self.compact_layout {
+                                badge.absolute().right(Rems(0.25))
+                            } else {
+                                badge.ml_auto()
+                            }
+                        })
+                        .px(if palette.y2k() {
+                            Rems(0.375)
+                        } else {
+                            Rems(0.5)
+                        })
                         .py_0p5()
                         .rounded_full()
-                        .map(|fill| components::accent_fill(fill, palette))
+                        .map(|fill| {
+                            if palette.y2k() {
+                                y2k::candy_snug(fill, palette)
+                            } else {
+                                components::accent_fill(fill, palette)
+                            }
+                        })
                         .text_color(rgb(palette.on_fill(palette.canvas)))
                         .text_size(tokens::CAPTION_TEXT)
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
@@ -1400,6 +1420,7 @@ impl Sidebar {
                 div()
                     .whitespace_nowrap()
                     .child("Sonder")
+                    .map(|label| components::heading_face(label, palette))
                     .map(move |label| label.opacity(progress)),
             )
             .child(div().flex_1())

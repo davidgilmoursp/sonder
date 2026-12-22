@@ -223,10 +223,18 @@ impl MiniPlayer {
                             .absolute()
                             .left_0()
                             .right_0()
-                            .top(Rems(0.5))
-                            .h(Rems(0.25))
+                            .map(|bar| {
+                                // Y2K's candy needs a deeper groove than a
+                                // hairline, or its edge is all that shows.
+                                if palette.y2k() {
+                                    y2k::well(bar.top(Rems(0.375)).h(Rems(0.5)), palette)
+                                } else {
+                                    bar.top(Rems(0.5))
+                                        .h(Rems(0.25))
+                                        .bg(rgb(palette.control_hover))
+                                }
+                            })
                             .rounded_full()
-                            .bg(rgb(palette.control_hover))
                             .child(
                                 div()
                                     .h_full()

@@ -8486,9 +8486,10 @@ fn switching_back_from_y2k_restores_classic() {
 #[test]
 fn y2k_asks_for_no_frames_once_the_tab_has_arrived() {
     let mut fixture = Fixture::new(false);
-    fixture.update(|_, cx| services::AppServices::set_theme_style(ThemeStyle::Y2k, cx));
+    fixture.update(|window, cx| appearance::Appearance::set_style(ThemeStyle::Y2k, window, cx));
     // A paused song, so nothing on screen is meant to move.
     fixture.play(track(0));
+    fixture.update(|window, _| assert!(window.try_find("time-dial").is_some()));
     let workspace = fixture.workspace.clone().expect("workspace fixture");
     fixture.update(|_, cx| {
         workspace
@@ -8509,4 +8510,25 @@ fn y2k_asks_for_no_frames_once_the_tab_has_arrived() {
     // The tab slides to its new row and every page arrival finishes.
     assert!(frames(&mut fixture, 120) > 0, "the tab moves first");
     assert_eq!(frames(&mut fixture, 30), 0);
+}
+
+#[test]
+fn pressing_the_dial_switches_between_time_left_and_time_played() {
+    let mut fixture = Fixture::new(false);
+    fixture.update(|window, cx| appearance::Appearance::set_style(ThemeStyle::Y2k, window, cx));
+    fixture.play(track(0));
+    let label = |fixture: &mut Fixture| {
+        fixture.update(|window, _| {
+            window
+                .find("time-dial")
+                .label()
+                .expect("the dial is named")
+                .to_string()
+        })
+    };
+    assert_eq!(label(&mut fixture), "Time left -4:00");
+    fixture.update(|window, cx| window.click("time-dial", cx));
+    assert_eq!(label(&mut fixture), "Time played 0:00");
+    fixture.update(|window, cx| window.click("time-dial", cx));
+    assert_eq!(label(&mut fixture), "Time left -4:00");
 }

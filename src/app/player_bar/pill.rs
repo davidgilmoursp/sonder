@@ -7,6 +7,10 @@ use super::*;
 /// The pill's room from the sheet's sides.
 const SIDE: f32 = 1.3125;
 const HEIGHT: Rems = Rems(5.75);
+/// How far in the cover sits, so the pill's round end shows whole beside it.
+const COVER_INSET: Rems = Rems(1.75);
+/// The same for the stacked pill, whose corner is tighter.
+const STACKED_INSET: Rems = Rems(1.25);
 /// The cover in the one-row pill, taller than the pill itself.
 const COVER: Rems = Rems(7.375);
 /// The cover when the pill is stacked in three rows.
@@ -23,7 +27,7 @@ const VOLUME_WIDTH: Rems = Rems(6.);
 
 /// Everything in the one-row pill that never shrinks or leaves: padding, the
 /// transport, the dial, three buttons and the gaps between those groups.
-const FIXED: f32 = 27.625;
+const FIXED: f32 = 29.;
 /// The least room for the cover, the song's name and its heart.
 const META_MIN: f32 = 16.5;
 /// The shortest groove worth seeking on, with its gap.
@@ -47,8 +51,8 @@ fn pill_layout(width: f32) -> PillLayout {
     if width < FIXED + META_MIN {
         return PillLayout {
             stacked: true,
-            meta: width - STACKED_DIAL.0 - 1.5,
-            groove: width - 2.,
+            meta: width - STACKED_DIAL.0 - STACKED_INSET.0 * 2. - 0.5,
+            groove: width - STACKED_INSET.0 * 2. - 1.,
             mini: false,
             slider: false,
         };
@@ -182,7 +186,7 @@ impl PlayerBar {
             pill.child(pearl.rounded(Rems(2.)))
                 .flex_col()
                 .gap_2()
-                .px(Rems(0.5))
+                .px(STACKED_INSET)
                 .pb_2()
                 .child(
                     div()
@@ -209,7 +213,7 @@ impl PlayerBar {
                 .items_center()
                 .justify_between()
                 .gap_2()
-                .pl(Rems(0.375))
+                .pl(COVER_INSET)
                 .pr_3()
                 .child(
                     div()
@@ -254,11 +258,7 @@ impl PlayerBar {
             0.
         };
         let played = self.dial_shows_played;
-        let time = if played {
-            format_duration(shown)
-        } else {
-            format!("-{}", format_duration(duration_ms.saturating_sub(shown)))
-        };
+        let time = dial_time(shown, duration_ms, played);
         let label = if played { "Time played" } else { "Time left" };
         y2k::button(
             components::filled_button(palette, "time-dial"),
@@ -276,7 +276,12 @@ impl PlayerBar {
             div()
                 .font_family(y2k::FONT_NARROW)
                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                .text_size(Rems(0.8125))
+                // "-1:02:33" has to fit inside the arc.
+                .text_size(if time.len() > 6 {
+                    Rems(0.6875)
+                } else {
+                    Rems(0.8125)
+                })
                 .text_color(rgb(palette.text_primary))
                 .child(time),
         )
@@ -287,6 +292,28 @@ impl PlayerBar {
             this.dial_shows_played = !this.dial_shows_played;
             cx.notify();
         }))
+    }
+}
+
+/// What the dial reads: the time left, or the time played, with hours once
+/// there are any. With no song there is nothing to count down, so no minus.
+fn dial_time(shown_ms: u32, duration_ms: u32, played: bool) -> String {
+    let ms = if played {
+        shown_ms
+    } else {
+        duration_ms.saturating_sub(shown_ms)
+    };
+    let sign = if played || duration_ms == 0 { "" } else { "-" };
+    let seconds = ms / 1000;
+    if seconds < 3600 {
+        format!("{sign}{}", format_duration(ms))
+    } else {
+        format!(
+            "{sign}{}:{:02}:{:02}",
+            seconds / 3600,
+            seconds / 60 % 60,
+            seconds % 60
+        )
     }
 }
 
@@ -312,8 +339,16 @@ mod tests {
     }
 
     #[test]
+    fn the_dial_counts_hours_and_shows_no_minus_without_a_song() {
+        assert_eq!(dial_time(0, 3_753_000, false), "-1:02:33");
+        assert_eq!(dial_time(3_600_000, 3_753_000, true), "1:00:00");
+        assert_eq!(dial_time(60_000, 240_000, false), "-3:00");
+        assert_eq!(dial_time(0, 0, false), "0:00");
+    }
+
+    #[test]
     fn controls_leave_one_at_a_time_and_never_overflow() {
-        for tenth in (FIXED + META_MIN) as u32 * 10 + 2..900 {
+        for tenth in ((FIXED + META_MIN) * 10.).ceil() as u32..900 {
             let width = tenth as f32 / 10.;
             let layout = pill_layout(width);
             assert!(!layout.stacked);

@@ -706,8 +706,13 @@ impl RenderOnce for TrackRow {
                         .absolute()
                         .inset_0()
                         .rounded_md()
+                        // A true circle, centred in its column.
                         .when(palette.y2k() && self.current, |button| {
-                            y2k::candy(button, palette).rounded_full()
+                            let side = (INDEX_COLUMN_WIDTH - gpui_kit::Rems(2.)) * 0.5;
+                            y2k::candy(button, palette)
+                                .left(side)
+                                .right(side)
+                                .rounded_full()
                         })
                         .when(!self.current, |button| {
                             // The row already provides keyboard activation. The

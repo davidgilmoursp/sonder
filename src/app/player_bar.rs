@@ -904,6 +904,17 @@ impl PlayerMetadata {
                 radius: size * 0.17,
             });
         let Some(track) = track else {
+            // Y2K's cover is large enough to read as a hole without a glyph.
+            if palette.y2k() {
+                return components::artwork(
+                    palette,
+                    &self.image_cache,
+                    None,
+                    art,
+                    CadenceIcon::MusicNote,
+                )
+                .into_any_element();
+            }
             return div()
                 .size(art.size)
                 .rounded(art.radius)
@@ -1455,13 +1466,17 @@ impl PlayerBar {
                         .rounded_full()
                         .map(|track| Self::groove(track, palette))
                         .on_prepaint(move |bounds, _, _| track_bounds.set(bounds))
-                        .child(
-                            div()
-                                .w(relative(fraction))
-                                .h_full()
-                                .rounded_full()
-                                .map(|fill| components::accent_fill(fill, palette)),
-                        )
+                        // Candy has an edge, which would show as a sliver
+                        // with nothing played.
+                        .when(!palette.y2k() || fraction > 0., |track| {
+                            track.child(
+                                div()
+                                    .w(relative(fraction))
+                                    .h_full()
+                                    .rounded_full()
+                                    .map(|fill| components::accent_fill(fill, palette)),
+                            )
+                        })
                         .when(thumb_visible, |track| {
                             track.child(
                                 div()

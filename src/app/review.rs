@@ -760,7 +760,14 @@ impl Render for ReviewList {
                 .w_full()
                 .rounded_lg()
                 .overflow_hidden()
-                .when(open, |item| item.bg(rgb(palette.selection)))
+                // Y2K's open row is the pearl of a playing row, not a flat block.
+                .when(open, |item| {
+                    if palette.y2k() {
+                        y2k::pearl(item, palette).rounded(Rems(1.5))
+                    } else {
+                        item.bg(rgb(palette.selection))
+                    }
+                })
                 .child(line);
             if open {
                 let panel = self.panel(palette, window, cx);
@@ -779,7 +786,13 @@ impl Render for ReviewList {
                 });
             } else if self.leaving == Some(index) && !reduce_motion {
                 // The panel's content is gone; only its tint shrinks away.
-                item = item.child(div().w_full().bg(rgb(palette.selection)).with_animation(
+                let strip = div().w_full();
+                let strip = if palette.y2k() {
+                    y2k::pearl(strip, palette).rounded(Rems(1.5))
+                } else {
+                    strip.bg(rgb(palette.selection))
+                };
+                item = item.child(strip.with_animation(
                     ("review-close", index),
                     Animation::new(PANEL_CLOSE).with_easing(ease_out_quint()),
                     |strip, delta| {
@@ -882,6 +895,7 @@ impl ReviewList {
             .py_4()
             .rounded_xl()
             .bg(rgb(palette.selection))
+            .map(|card| components::card_material(card, palette))
             .flex()
             .items_center()
             .gap_5()
