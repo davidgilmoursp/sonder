@@ -714,7 +714,7 @@ fn scroll_settings(fixture: &mut Fixture, pixels: f32) {
 #[test]
 fn autoplay_switch_updates_preferences_and_rendered_state() {
     let mut fixture = Fixture::new(true);
-    fixture.update(|window, cx| window.click(("settings-tab", 2usize), cx));
+    fixture.update(|window, cx| window.click(("settings-tab", 3usize), cx));
     fixture.update(|window, cx| {
         assert_eq!(window.find("settings-autoplay").checked(), Some(true));
         window.click("settings-autoplay", cx);
@@ -734,7 +734,7 @@ fn autoplay_switch_updates_preferences_and_rendered_state() {
 #[test]
 fn the_spotify_sharing_switch_starts_on_and_is_remembered() {
     let mut fixture = Fixture::new(true);
-    fixture.update(|window, cx| window.click(("settings-tab", 1usize), cx));
+    fixture.update(|window, cx| window.click(("settings-tab", 2usize), cx));
     fixture.update(|window, cx| {
         assert_eq!(
             window.find("settings-share-with-spotify").checked(),
@@ -763,7 +763,7 @@ fn the_spotify_sharing_switch_starts_on_and_is_remembered() {
 #[test]
 fn the_local_files_sharing_switch_starts_off_and_is_remembered() {
     let mut fixture = Fixture::new(true);
-    fixture.update(|window, cx| window.click(("settings-tab", 1usize), cx));
+    fixture.update(|window, cx| window.click(("settings-tab", 2usize), cx));
     fixture.update(|window, cx| {
         assert_eq!(
             window.find("settings-share-local-with-spotify").checked(),
@@ -784,7 +784,7 @@ fn the_local_files_sharing_switch_starts_off_and_is_remembered() {
 #[test]
 fn tab_rings_the_autoplay_switch_and_space_toggles_it() {
     let mut fixture = Fixture::new(true);
-    fixture.update(|window, cx| window.click(("settings-tab", 2usize), cx));
+    fixture.update(|window, cx| window.click(("settings-tab", 3usize), cx));
     let workspace = fixture.workspace.clone().expect("workspace fixture");
     let autoplay_ring_visible = move |window: &Window, cx: &mut App| {
         let workspace = workspace.upgrade().expect("live workspace");
@@ -817,7 +817,7 @@ fn streaming_quality_starts_very_high_and_follows_the_choice() {
             crate::storage::StreamingQuality::VeryHigh
         );
     });
-    fixture.update(|window, cx| window.click(("settings-tab", 2usize), cx));
+    fixture.update(|window, cx| window.click(("settings-tab", 3usize), cx));
     fixture.update(|window, cx| window.click(("settings-streaming-quality", 160usize), cx));
     fixture.update(|_, cx| {
         assert_eq!(
@@ -3898,7 +3898,7 @@ fn windows_brand_and_search_share_the_same_vertical_center() {
 fn settings_cache_cleanup_button_is_reachable_and_does_not_send_playback_commands() {
     let mut fixture = Fixture::new(true);
     // Cache lives under the System tab (fifth).
-    fixture.update(|window, cx| window.click(("settings-tab", 4usize), cx));
+    fixture.update(|window, cx| window.click(("settings-tab", 5usize), cx));
     fixture.update(|window, cx| {
         let position = window.find("settings-page").bounds().center();
         window.dispatch_event(
@@ -3918,7 +3918,7 @@ fn settings_cache_cleanup_button_is_reachable_and_does_not_send_playback_command
 }
 
 fn open_voice_settings(fixture: &mut Fixture) {
-    fixture.update(|window, cx| window.click(("settings-tab", 3usize), cx));
+    fixture.update(|window, cx| window.click(("settings-tab", 4usize), cx));
 }
 
 /// The page is taller than the window now that it lists three models.
@@ -5294,23 +5294,23 @@ fn settings_tabs_show_one_group_at_a_time() {
         assert!(window.try_find("settings-clear-cache").is_none());
         assert!(window.try_find("settings-lastfm-connect").is_none());
     });
-    fixture.update(|window, cx| window.click(("settings-tab", 1usize), cx));
+    fixture.update(|window, cx| window.click(("settings-tab", 2usize), cx));
     fixture.update(|window, _| {
         assert!(window.try_find("settings-lastfm-connect").is_some());
         assert!(window.try_find("settings-cover-gradient").is_none());
     });
-    fixture.update(|window, cx| window.click(("settings-tab", 2usize), cx));
+    fixture.update(|window, cx| window.click(("settings-tab", 3usize), cx));
     fixture.update(|window, _| {
         assert!(window.try_find("settings-autoplay").is_some());
         assert!(window.try_find("equalizer-graph").is_some());
         assert!(window.try_find("settings-clear-cache").is_none());
     });
-    fixture.update(|window, cx| window.click(("settings-tab", 3usize), cx));
+    fixture.update(|window, cx| window.click(("settings-tab", 4usize), cx));
     fixture.update(|window, _| {
         assert!(window.try_find("settings-voice-enabled").is_some());
         assert!(window.try_find("equalizer-graph").is_none());
     });
-    fixture.update(|window, cx| window.click(("settings-tab", 4usize), cx));
+    fixture.update(|window, cx| window.click(("settings-tab", 5usize), cx));
     fixture.update(|window, _| {
         assert!(window.try_find("settings-clear-cache").is_some());
         assert!(window.try_find("equalizer-graph").is_none());
@@ -6535,7 +6535,7 @@ fn settings_switches_between_the_built_in_player_and_spotifys() {
     }
     let _restore = RestoreEngine;
     let mut fixture = Fixture::new(true);
-    fixture.update(|window, cx| window.click(("settings-tab", 2usize), cx));
+    fixture.update(|window, cx| window.click(("settings-tab", 3usize), cx));
     fixture.update(|window, cx| {
         window.scroll(
             "settings-page",
@@ -7548,7 +7548,7 @@ fn scroll_to_equalizer(fixture: &mut Fixture) {
 
 fn audio_fixture() -> Fixture {
     let mut fixture = Fixture::new(true);
-    fixture.update(|window, cx| window.click(("settings-tab", 2usize), cx));
+    fixture.update(|window, cx| window.click(("settings-tab", 3usize), cx));
     scroll_to_equalizer(&mut fixture);
     fixture
 }
@@ -7646,7 +7646,7 @@ fn compare_plays_the_original_and_ends_with_the_tab() {
     assert!(!fixture.comparing());
 
     // Leaving Settings ends it too.
-    fixture.update(|window, cx| window.click(("settings-tab", 2usize), cx));
+    fixture.update(|window, cx| window.click(("settings-tab", 3usize), cx));
     scroll_to_equalizer(&mut fixture);
     fixture.update(|window, cx| window.click("settings-equalizer-compare", cx));
     assert!(fixture.comparing());

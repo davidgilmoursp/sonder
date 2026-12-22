@@ -267,7 +267,6 @@ fn resolve_dark_mode(preference: ThemePreference, appearance: WindowAppearance) 
     }
 }
 const VOLUME_SLIDER_WIDTH: Rems = Rems(7.5);
-const VOLUME_SLIDER_RIGHT_INSET: Rems = Rems(9.);
 const PLAYER_LEFT_WIDTH: Rems = Rems(20.);
 const PLAYER_CENTER_WIDTH: Rems = Rems(27.5);
 const PLAYER_RIGHT_WIDTH: Rems = Rems(19.5);
@@ -382,10 +381,11 @@ enum ConnectionState {
     Ready,
 }
 
-fn volume_for_pointer(pointer_x: Pixels, window_width: Pixels, rem_size: Pixels) -> f32 {
-    let slider_start = window_width - VOLUME_SLIDER_RIGHT_INSET.to_pixels(rem_size);
-    let slider_width = VOLUME_SLIDER_WIDTH.to_pixels(rem_size);
-    ((pointer_x - slider_start) / slider_width).clamp(0., 1.)
+/// The level under the pointer, read from where the slider was drawn. `None`
+/// before it has been laid out.
+fn volume_for_pointer(pointer_x: Pixels, slider: Bounds<Pixels>) -> Option<f32> {
+    (slider.size.width > px(0.))
+        .then(|| ((pointer_x - slider.left()) / slider.size.width).clamp(0., 1.))
 }
 
 fn format_duration(duration_ms: u32) -> String {
@@ -586,13 +586,23 @@ mod tests {
 
     #[test]
     fn pointer_position_is_clamped_to_volume_range() {
-        let window_width = px(1280.);
-        let volume_at =
-            |pointer_x| volume_for_pointer(px(pointer_x), window_width, DEFAULT_REM_SIZE);
+        // Classic's slider in a 1280 wide window: 120px wide, 144px from the
+        // right edge.
+        let classic = Bounds::new(
+            gpui_kit::point(px(1136.), px(700.)),
+            size(px(120.), px(24.)),
+        );
+        // Y2K's pill puts it somewhere else.
+        let pill = Bounds::new(gpui_kit::point(px(1100.), px(700.)), size(px(96.), px(24.)));
+        let at = |x, slider| volume_for_pointer(px(x), slider);
 
-        assert_eq!(volume_at(1100.), 0.);
-        assert_eq!(volume_at(1196.), 0.5);
-        assert_eq!(volume_at(1300.), 1.);
+        assert_eq!(at(1100., classic), Some(0.));
+        assert_eq!(at(1196., classic), Some(0.5));
+        assert_eq!(at(1300., classic), Some(1.));
+        assert_eq!(at(1100., pill), Some(0.));
+        assert_eq!(at(1148., pill), Some(0.5));
+        assert_eq!(at(1196., pill), Some(1.));
+        assert_eq!(at(1196., Bounds::default()), None);
     }
 
     #[test]

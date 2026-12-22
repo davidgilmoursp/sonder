@@ -109,6 +109,38 @@ struct RowTransition {
     row_width: Rems,
 }
 
+/// A nav row's fill. Y2K's selected row has none: the sheet's tab is behind it.
+fn row_fill(
+    palette: CadencePalette,
+    selected: bool,
+    base: u32,
+    hover: Option<components::HoverTransition>,
+    window: &mut Window,
+    cx: &App,
+) -> gpui_kit::Rgba {
+    if palette.y2k() {
+        let (clear, lit) = y2k::row_hover(palette);
+        match hover {
+            Some(hover) if !selected => hover.color_over(window, clear, lit, cx.reduce_motion()),
+            _ => clear,
+        }
+    } else {
+        hover.map_or_else(
+            || rgb(base),
+            |hover| hover.color(window, base, palette.control_hover, cx.reduce_motion()),
+        )
+    }
+}
+
+/// The colour of a nav row's words and glyph.
+fn row_ink(palette: CadencePalette, selected: bool, classic: u32) -> u32 {
+    if selected {
+        palette.marked(classic)
+    } else {
+        classic
+    }
+}
+
 /// One line of section-label text: the body size times GPUI's default line height.
 /// How long the Albums section takes to arrive or leave.
 const ALBUMS_SETTLE: f32 = 0.32;
@@ -238,6 +270,10 @@ pub(super) struct Sidebar {
     /// 0 collapsed to 1 expanded, sprung toward the chosen state.
     progress: gpui_motion_kit::ValueState,
     visual_width: Rems,
+    /// The width last drawn, for the Y2K player, which sits beside the rail.
+    shown_width: Rc<Cell<Rems>>,
+    /// Where the Y2K tab should reach to.
+    tab_target: y2k::TabTarget,
     /// The toggle and navigation rows draw keyboard focus on the fill inside
     /// them, so they own their focus handles.
     toggle_focus: FocusHandle,
@@ -298,12 +334,22 @@ impl Sidebar {
             collapsed,
             progress: gpui_motion_kit::ValueState::new(if collapsed { 0. } else { 1. }),
             visual_width: width,
+            shown_width: Rc::new(Cell::new(width)),
+            tab_target: y2k::TabTarget::default(),
             toggle_focus: cx.focus_handle().tab_stop(true),
             nav_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             whats_new_focus: cx.focus_handle().tab_stop(true),
             whats_new_unseen: whats_new::unseen(),
             update: None,
         }
+    }
+
+    pub(super) fn shown_width(&self) -> Rc<Cell<Rems>> {
+        self.shown_width.clone()
+    }
+
+    pub(super) fn tab_target(&self) -> y2k::TabTarget {
+        self.tab_target.clone()
     }
 
     /// The pinned albums, under the playlists. `section` and `row` are how far
@@ -351,9 +397,12 @@ impl Sidebar {
                 .h_11()
                 .w_full()
                 .min_w_0()
-                .bg(rgb(base))
+                .map(|row| match (palette.y2k(), selected) {
+                    (false, _) => row.bg(rgb(base)).rounded_lg(),
+                    (true, true) => y2k::pearl(row, palette).rounded_full(),
+                    (true, false) => row.rounded_full(),
+                })
                 .aria_selected(selected)
-                .rounded_lg()
                 .map(move |row| {
                     if progress <= 0. {
                         row.justify_center()
@@ -363,8 +412,19 @@ impl Sidebar {
                 })
                 .gap_2()
                 .text_sm()
-                .text_color(rgb(palette.text))
-                .hover(move |style| style.bg(rgb(palette.control_hover)))
+                .text_color(rgb(if selected {
+                    palette.marked(palette.text)
+                } else {
+                    palette.text
+                }))
+                .map(|row| match (palette.y2k(), selected) {
+                    (false, _) => row.hover(move |style| style.bg(rgb(palette.control_hover))),
+                    (true, true) => row,
+                    (true, false) => {
+                        let hover = y2k::row_hover(palette).1;
+                        row.hover(move |style| style.bg(hover))
+                    }
+                })
                 .child(components::artwork(
                     palette,
                     &self.image_cache,
@@ -666,13 +726,8 @@ impl Sidebar {
         } else {
             palette.canvas
         };
-        let fill_color = self
-            .hover
-            .transition(index, cx.background_executor().now())
-            .map_or_else(
-                || rgb(base),
-                |hover| hover.color(window, base, palette.control_hover, cx.reduce_motion()),
-            );
+        let hover = self.hover.transition(index, cx.background_executor().now());
+        let fill_color = row_fill(palette, selected, base, hover, window, cx);
         let focus_visible = components::is_focus_visible(focus_handle, window);
         let progress = transition.progress;
         let row_width = transition.row_width;
@@ -700,7 +755,7 @@ impl Sidebar {
                     .child(components::icon(
                         glyph,
                         tokens::CONTROL_ICON,
-                        palette.text_primary,
+                        row_ink(palette, selected, palette.text_primary),
                     )),
             )
             .child(
@@ -721,13 +776,18 @@ impl Sidebar {
             .w_full()
             .h(tokens::NAV_ROW_HEIGHT)
             .justify_start()
-            .text_color(rgb(if selected {
-                palette.text_primary
-            } else {
-                palette.text
-            }))
+            .text_color(rgb(row_ink(
+                palette,
+                selected,
+                if selected {
+                    palette.text_primary
+                } else {
+                    palette.text
+                },
+            )))
             .text_sm()
             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+            .map(|row| self.y2k_row(row, palette, index, selected))
             .child(fill)
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 this.hover
@@ -759,13 +819,8 @@ impl Sidebar {
         } else {
             palette.canvas
         };
-        let fill_color = self
-            .hover
-            .transition(index, cx.background_executor().now())
-            .map_or_else(
-                || rgb(base),
-                |hover| hover.color(window, base, palette.control_hover, cx.reduce_motion()),
-            );
+        let hover = self.hover.transition(index, cx.background_executor().now());
+        let fill_color = row_fill(palette, selected, base, hover, window, cx);
         let focus_visible = components::is_focus_visible(&self.whats_new_focus, window);
         let progress = transition.progress;
         let row_width = transition.row_width;
@@ -792,7 +847,7 @@ impl Sidebar {
                     .child(components::icon(
                         CadenceIcon::Sparkle,
                         tokens::CONTROL_ICON,
-                        palette.text_primary,
+                        row_ink(palette, selected, palette.text_primary),
                     ))
                     .when(unseen && collapsed, |icon| {
                         icon.child(
@@ -834,13 +889,18 @@ impl Sidebar {
             .w_full()
             .h(tokens::NAV_ROW_HEIGHT)
             .justify_start()
-            .text_color(rgb(if selected {
-                palette.text_primary
-            } else {
-                palette.text
-            }))
+            .text_color(rgb(row_ink(
+                palette,
+                selected,
+                if selected {
+                    palette.text_primary
+                } else {
+                    palette.text
+                },
+            )))
             .text_sm()
             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+            .map(|row| self.y2k_row(row, palette, index, selected))
             .child(fill)
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 this.hover
@@ -864,6 +924,36 @@ impl Sidebar {
             .into_any_element()
     }
 
+    /// In Y2K the selected row is set in the wide cut and reports where it is,
+    /// so the sheet's tab can reach it. The others are ruled off with a hairline.
+    fn y2k_row<E: Styled + ParentElement + gpui_kit::StatefulInteractiveElement>(
+        &self,
+        row: E,
+        palette: CadencePalette,
+        index: usize,
+        selected: bool,
+    ) -> E {
+        if !palette.y2k() {
+            return row;
+        }
+        if selected {
+            let target = self.tab_target.clone();
+            y2k::heading(row).on_prepaint(move |bounds, _, _| target.set(Some((index, bounds))))
+        } else if index == NAV_ITEMS.len() {
+            row
+        } else {
+            row.relative().child(
+                div()
+                    .absolute()
+                    .left_3()
+                    .right_3()
+                    .bottom(px(-2.))
+                    .h(px(1.))
+                    .bg(y2k::hairline(palette)),
+            )
+        }
+    }
+
     fn panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = appearance::Appearance::palette(cx);
         let collapsed = self.collapsed;
@@ -880,6 +970,7 @@ impl Sidebar {
         // The rail's real width follows the spring, so the page edge slides with it.
         let shown_width = COLLAPSED_SIDEBAR_WIDTH + width_range * progress;
         self.visual_width = shown_width;
+        self.shown_width.set(shown_width);
         let row_width = expanded_width - SIDEBAR_CONTENT_PAD * 2.;
         let transition = RowTransition {
             progress,
@@ -1052,9 +1143,12 @@ impl Sidebar {
                                     .h_11()
                                     .w_full()
                                     .min_w_0()
-                                    .bg(rgb(base))
+                                    .map(|row| match (palette.y2k(), selected) {
+                                        (false, _) => row.bg(rgb(base)).rounded_lg(),
+                                        (true, true) => y2k::pearl(row, palette).rounded_full(),
+                                        (true, false) => row.rounded_full(),
+                                    })
                                     .aria_selected(selected)
-                                    .rounded_lg()
                                     // Settled and collapsed, the cover is centred as before; while the
                                     // rail moves its padding eases between the two positions.
                                     .map(move |row| {
@@ -1066,7 +1160,11 @@ impl Sidebar {
                                     })
                                     .gap_2()
                                     .text_sm()
-                                    .text_color(rgb(palette.text))
+                                    .text_color(rgb(if selected {
+                                        palette.marked(palette.text)
+                                    } else {
+                                        palette.text
+                                    }))
                                     .child(components::artwork(
                                         palette,
                                         &this.image_cache,
@@ -1154,14 +1252,21 @@ impl Sidebar {
                                     let row = if let Some(hover) = this
                                         .playlist_hover
                                         .transition(index, cx.background_executor().now())
+                                        // Y2K's selected capsule keeps its own fill.
+                                        .filter(|_| !(palette.y2k() && selected))
                                     {
-                                        hover.apply(
-                                            row,
-                                            window,
-                                            base,
-                                            palette.control_hover,
-                                            reduce_motion,
-                                        )
+                                        if palette.y2k() {
+                                            let (clear, lit) = y2k::row_hover(palette);
+                                            hover.apply_over(row, window, clear, lit, reduce_motion)
+                                        } else {
+                                            hover.apply(
+                                                row,
+                                                window,
+                                                base,
+                                                palette.control_hover,
+                                                reduce_motion,
+                                            )
+                                        }
                                     } else {
                                         row.into_any_element()
                                     };
@@ -1276,11 +1381,17 @@ impl Sidebar {
                 fill.shadow(components::inset_focus_ring(palette))
             })
             .hover(|style| style.bg(rgb(palette.control)))
-            .child(
-                img(self.brand_mark.clone())
-                    .size(BRAND_LOGO_SIZE)
-                    .flex_none(),
-            )
+            .map(|fill| {
+                if palette.y2k() {
+                    fill.child(y2k::brand_mark(palette, BRAND_LOGO_SIZE))
+                } else {
+                    fill.child(
+                        img(self.brand_mark.clone())
+                            .size(BRAND_LOGO_SIZE)
+                            .flex_none(),
+                    )
+                }
+            })
             .child(
                 div()
                     .whitespace_nowrap()
@@ -1391,9 +1502,12 @@ impl Sidebar {
             .h_full()
             .flex_none()
             .overflow_hidden()
-            .bg(rgb(palette.canvas))
-            .border_r_1()
-            .border_color(rgb(palette.border))
+            // Y2K's rail is the bare canvas, so the sheet's tab shows through.
+            .when(!palette.y2k(), |rail| {
+                rail.bg(rgb(palette.canvas))
+                    .border_r_1()
+                    .border_color(rgb(palette.border))
+            })
             .child(
                 div()
                     .w(shown_width)
@@ -1404,6 +1518,8 @@ impl Sidebar {
                     .gap_4()
                     .p(SIDEBAR_CONTENT_PAD)
                     .pt(tokens::SIDEBAR_TOP_INSET)
+                    // Room for What's new's tab above the sheet's bottom corner.
+                    .when(palette.y2k(), |rail| rail.pb(Rems(3.25)))
                     .child(brand)
                     .child(
                         div()

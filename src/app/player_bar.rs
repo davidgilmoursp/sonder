@@ -3,6 +3,8 @@ use gpui_kit::TestSupportExt as _;
 use gpui_kit::base::ElementExt as _;
 use page::PageEvent;
 
+mod pill;
+
 const TRACK_HEIGHT: Rems = Rems(0.3125);
 const TRACK_HEIGHT_ACTIVE: Rems = Rems(0.4375);
 const THUMB_SIZE: Rems = Rems(0.8125);
@@ -10,6 +12,8 @@ const MIN_VISIBLE_THUMB_SIZE: Pixels = px(0.5);
 /// The invisible target around the track. Larger than the 12px Spotify uses and
 /// the 16px YouTube uses, so it clears the 24px WCAG 2.5.8 minimum.
 const HIT_HEIGHT: Pixels = px(24.);
+/// Classic's transport buttons, `size_10`.
+const CONTROL_SIZE: Rems = Rems(2.5);
 const VOLUME_TRACK_HEIGHT: Rems = Rems(0.25);
 const VOLUME_THUMB_SIZE: Rems = Rems(0.75);
 /// The card over Previous and Next.
@@ -44,6 +48,10 @@ pub(super) struct PlayerBar {
     scrubber: scrubber::Scrubber,
     /// The skip button the pointer is over, whose card names the song it goes to.
     skip_hover: Option<Skip>,
+    /// The rail's width, which the Y2K pill sits beside.
+    pub(super) sidebar_width: Rc<Cell<Rems>>,
+    /// The Y2K time dial counts up instead of down.
+    dial_shows_played: bool,
 }
 
 /// A skip button on the player bar.
@@ -108,6 +116,7 @@ impl PlayerBar {
                 heart_state: (false, false),
                 _library_events: library_events,
                 track: None,
+                cover: None,
                 #[cfg(test)]
                 renders: 0,
                 image_cache,
@@ -131,6 +140,8 @@ impl PlayerBar {
             now_playing_view: false,
             scrubber: scrubber::Scrubber::new(cx),
             skip_hover: None,
+            sidebar_width: Rc::new(Cell::new(EXPANDED_SIDEBAR_WIDTH)),
+            dial_shows_played: false,
         }
     }
 
@@ -255,6 +266,7 @@ impl PlayerBar {
         skip: Skip,
         palette: CadencePalette,
         target: &Option<Option<model::Track>>,
+        size: Rems,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (id, feedback, glyph) = match skip {
@@ -262,6 +274,7 @@ impl PlayerBar {
             Skip::Next => ("next", "next-feedback", CadenceIcon::SkipForward),
         };
         let button = components::icon_button(palette, id, glyph)
+            .size(size)
             .test_support()
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.player.update(cx, |player, cx| match skip {
@@ -297,7 +310,256 @@ impl PlayerBar {
             .into_any_element()
     }
 
-    fn bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Hands the song, and in Y2K the cover's size, to the cached metadata
+    /// view, which repaints only when either changes.
+    fn sync_metadata(
+        &self,
+        now_playing: Option<Arc<model::Track>>,
+        cover: Option<Rems>,
+        cx: &mut Context<Self>,
+    ) {
+        self.metadata.update(cx, |metadata, cx| {
+            let same = match (&metadata.track, &now_playing) {
+                (Some(old), Some(new)) => Arc::ptr_eq(old, new),
+                (None, None) => true,
+                _ => false,
+            };
+            if !same || metadata.cover != cover {
+                metadata.track = now_playing.clone();
+                metadata.cover = cover;
+                cx.notify();
+            }
+        });
+    }
+
+    /// A slider's track. Y2K's groove is a layer behind the fill and knob, so
+    /// its border is not painted across them.
+    fn groove(track: Div, palette: CadencePalette) -> Div {
+        if palette.y2k() {
+            track.child(
+                y2k::well(div(), palette)
+                    .absolute()
+                    .inset_0()
+                    .rounded_full(),
+            )
+        } else {
+            track.bg(rgb(palette.surface_raised))
+        }
+    }
+
+    fn shuffle_control(
+        &self,
+        palette: CadencePalette,
+        shuffle: bool,
+        size: Rems,
+        cx: &mut Context<Self>,
+    ) -> components::PressFeedback {
+        components::press_feedback(
+            "shuffle-feedback",
+            components::icon_button(palette, "shuffle", CadenceIcon::Shuffle)
+                .size(size)
+                .when(shuffle, |button| button.bg(rgb(palette.selection)))
+                .tooltip(move |window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(if shuffle {
+                        "Shuffle on"
+                    } else {
+                        "Shuffle off"
+                    })
+                    .build(window, cx)
+                })
+                .test_support()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.player
+                        .update(cx, |player, cx| player.toggle_shuffle(cx));
+                })),
+        )
+    }
+
+    fn play_control(
+        &self,
+        palette: CadencePalette,
+        playing: bool,
+        size: Rems,
+        glyph: Rems,
+        cx: &mut Context<Self>,
+    ) -> components::PressFeedback {
+        components::press_feedback(
+            "play-toggle-feedback",
+            components::filled_button(palette, "play-toggle")
+                .aria_label(if playing { "Pause" } else { "Play" })
+                .size(size)
+                .rounded_full()
+                .map(|button| {
+                    components::accent_surface(button, palette, |style| style.opacity(0.9))
+                })
+                .child(components::icon(
+                    if playing {
+                        CadenceIcon::Pause
+                    } else {
+                        CadenceIcon::Play
+                    },
+                    glyph,
+                    palette.on_accent,
+                ))
+                .test_support()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.player.update(cx, |player, cx| player.toggle(cx));
+                })),
+        )
+    }
+
+    fn repeat_control(
+        &self,
+        palette: CadencePalette,
+        repeat: model::Repeat,
+        size: Rems,
+        cx: &mut Context<Self>,
+    ) -> components::PressFeedback {
+        components::press_feedback(
+            "repeat-feedback",
+            components::icon_button(
+                palette,
+                "repeat",
+                if repeat == model::Repeat::One {
+                    CadenceIcon::RepeatOne
+                } else {
+                    CadenceIcon::Repeat
+                },
+            )
+            .size(size)
+            .when(repeat != model::Repeat::Off, |button| {
+                button.bg(rgb(palette.selection))
+            })
+            .tooltip(move |window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(match repeat {
+                    model::Repeat::Off => "Repeat off",
+                    model::Repeat::All => "Repeat all",
+                    model::Repeat::One => "Repeat one",
+                })
+                .build(window, cx)
+            })
+            .test_support()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.player.update(cx, |player, cx| player.cycle_repeat(cx));
+            })),
+        )
+    }
+
+    fn mini_player_control(
+        palette: CadencePalette,
+    ) -> impl gpui_kit::StatefulInteractiveElement + Styled + IntoElement {
+        components::icon_button(palette, "mini-player-toggle", CadenceIcon::MiniPlayer)
+            .test_support()
+            .tooltip(|window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new("Mini player").build(window, cx)
+            })
+            .on_click(|_, _, cx| windows::toggle_mini_player(cx))
+    }
+
+    fn volume_button(
+        &self,
+        palette: CadencePalette,
+        glyph: CadenceIcon,
+        cx: &mut Context<Self>,
+    ) -> impl gpui_kit::StatefulInteractiveElement + Styled + IntoElement + use<> {
+        components::icon_button(palette, "volume", glyph)
+            .test_support()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.player.update(cx, |player, cx| player.toggle_mute(cx));
+            }))
+    }
+
+    fn volume_slider(
+        &self,
+        palette: CadencePalette,
+        volume: f32,
+        volume_dragging: bool,
+        width: Rems,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let slider = self.player.read(cx).volume_slider();
+        let volume_percent = (volume * 100.).round() as u32;
+        let volume_thumb_left = (width - VOLUME_THUMB_SIZE) * volume;
+        let volume_thumb_top = (VOLUME_TRACK_HEIGHT - VOLUME_THUMB_SIZE) / 2.;
+        div()
+            .id("volume-slider")
+            .group("volume-slider")
+            .test_support()
+            .cursor_pointer()
+            .w(width)
+            .h_6()
+            .flex()
+            .items_center()
+            .on_prepaint(move |bounds, _, _| slider.set(bounds))
+            .on_mouse_down(
+                gpui_kit::MouseButton::Left,
+                cx.listener(|this, event: &gpui_kit::MouseDownEvent, _, cx| {
+                    this.player.update(cx, |player, cx| {
+                        player.begin_volume_drag(event.position.x, cx);
+                    });
+                }),
+            )
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .h(VOLUME_TRACK_HEIGHT)
+                    .rounded_full()
+                    .map(|track| Self::groove(track, palette))
+                    .child(
+                        div()
+                            .h_full()
+                            .w(width * volume)
+                            .rounded_full()
+                            .map(|fill| components::accent_fill(fill, palette)),
+                    )
+                    .when(volume_dragging, |track| {
+                        // A small label above the thumb while the
+                        // slider is held, so the level can be read.
+                        track.child(
+                            div()
+                                .id("volume-percent")
+                                .test_support()
+                                .absolute()
+                                .w(VOLUME_LABEL_WIDTH)
+                                .left(
+                                    volume_thumb_left
+                                        + (VOLUME_THUMB_SIZE - VOLUME_LABEL_WIDTH) / 2.,
+                                )
+                                .bottom(Rems(1.25))
+                                .flex()
+                                .justify_center()
+                                .child(
+                                    div()
+                                        .px_2()
+                                        .py_0p5()
+                                        .rounded_md()
+                                        .map(|fill| components::accent_fill(fill, palette))
+                                        .text_color(rgb(palette.on_fill(palette.on_accent)))
+                                        .text_xs()
+                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                        .child(format!("{volume_percent}%")),
+                                ),
+                        )
+                    })
+                    .child(
+                        div()
+                            .absolute()
+                            .left(volume_thumb_left)
+                            .top(volume_thumb_top)
+                            .size(VOLUME_THUMB_SIZE)
+                            .rounded_full()
+                            .map(|thumb| components::thumb_material(thumb, palette))
+                            // Only the line shows at rest; the dot
+                            // appears while the slider is hovered
+                            // or being dragged.
+                            .opacity(if volume_dragging { 1. } else { 0. })
+                            .group_hover("volume-slider", |style| style.opacity(1.)),
+                    ),
+            )
+    }
+
+    fn bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let palette = appearance::Appearance::palette(cx);
         let viewport_width = window.viewport_size().width;
         let rem_size = window.rem_size();
@@ -320,21 +582,8 @@ impl PlayerBar {
             Skip::Previous => player.previous_track().map(|track| (**track).clone()),
             Skip::Next => player.next_track().cloned(),
         });
-        self.metadata.update(cx, |metadata, cx| {
-            let same = match (&metadata.track, &now_playing) {
-                (Some(old), Some(new)) => Arc::ptr_eq(old, new),
-                (None, None) => true,
-                _ => false,
-            };
-            if !same {
-                metadata.track = now_playing.clone();
-                cx.notify();
-            }
-        });
+        self.sync_metadata(now_playing.clone(), None, cx);
         let volume_dragging = self.player.read(cx).volume_dragging();
-        let volume_percent = (volume * 100.).round() as u32;
-        let volume_thumb_left = (VOLUME_SLIDER_WIDTH - VOLUME_THUMB_SIZE) * volume;
-        let volume_thumb_top = (VOLUME_TRACK_HEIGHT - VOLUME_THUMB_SIZE) / 2.;
         let duration = SharedString::from(now_playing.as_deref().map_or_else(
             || "0:00".to_owned(),
             |track| format_duration(track.duration_ms),
@@ -392,81 +641,29 @@ impl PlayerBar {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(components::press_feedback(
-                                "shuffle-feedback",
-                                components::icon_button(palette, "shuffle", CadenceIcon::Shuffle)
-                                    .when(shuffle, |button| button.bg(rgb(palette.selection)))
-                                    .tooltip(move |window, cx| {
-                                        gpui_kit::component::tooltip::Tooltip::new(if shuffle {
-                                            "Shuffle on"
-                                        } else {
-                                            "Shuffle off"
-                                        })
-                                        .build(window, cx)
-                                    })
-                                    .test_support()
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.player
-                                            .update(cx, |player, cx| player.toggle_shuffle(cx));
-                                    })),
+                            .child(self.shuffle_control(palette, shuffle, CONTROL_SIZE, cx))
+                            .child(self.skip_control(
+                                Skip::Previous,
+                                palette,
+                                &skip_target,
+                                CONTROL_SIZE,
+                                cx,
                             ))
-                            .child(self.skip_control(Skip::Previous, palette, &skip_target, cx))
-                            .child(components::press_feedback(
-                                "play-toggle-feedback",
-                                components::filled_button(palette, "play-toggle")
-                                    .aria_label(if playing { "Pause" } else { "Play" })
-                                    .size_10()
-                                    .rounded_full()
-                                    .map(|button| {
-                                        components::accent_surface(button, palette, |style| {
-                                            style.opacity(0.9)
-                                        })
-                                    })
-                                    .child(components::icon(
-                                        if playing {
-                                            CadenceIcon::Pause
-                                        } else {
-                                            CadenceIcon::Play
-                                        },
-                                        tokens::PLAYBACK_ICON,
-                                        palette.on_accent,
-                                    ))
-                                    .test_support()
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.player.update(cx, |player, cx| player.toggle(cx));
-                                    })),
+                            .child(self.play_control(
+                                palette,
+                                playing,
+                                CONTROL_SIZE,
+                                tokens::PLAYBACK_ICON,
+                                cx,
                             ))
-                            .child(self.skip_control(Skip::Next, palette, &skip_target, cx))
-                            .child(components::press_feedback(
-                                "repeat-feedback",
-                                components::icon_button(
-                                    palette,
-                                    "repeat",
-                                    if repeat == model::Repeat::One {
-                                        CadenceIcon::RepeatOne
-                                    } else {
-                                        CadenceIcon::Repeat
-                                    },
-                                )
-                                .when(repeat != model::Repeat::Off, |button| {
-                                    button.bg(rgb(palette.selection))
-                                })
-                                .tooltip(move |window, cx| {
-                                    gpui_kit::component::tooltip::Tooltip::new(match repeat {
-                                        model::Repeat::Off => "Repeat off",
-                                        model::Repeat::All => "Repeat all",
-                                        model::Repeat::One => "Repeat one",
-                                    })
-                                    .build(window, cx)
-                                })
-                                .test_support()
-                                .on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.player
-                                            .update(cx, |player, cx| player.cycle_repeat(cx));
-                                    },
-                                )),
-                            )),
+                            .child(self.skip_control(
+                                Skip::Next,
+                                palette,
+                                &skip_target,
+                                CONTROL_SIZE,
+                                cx,
+                            ))
+                            .child(self.repeat_control(palette, repeat, CONTROL_SIZE, cx)),
                     )
                     .child(
                         div()
@@ -504,130 +701,22 @@ impl PlayerBar {
                     .justify_end()
                     .gap_2()
                     .when(!compact, |controls| {
-                        controls.child(
-                            components::icon_button(
-                                palette,
-                                "mini-player-toggle",
-                                CadenceIcon::MiniPlayer,
-                            )
-                            .test_support()
-                            .tooltip(|window, cx| {
-                                gpui_kit::component::tooltip::Tooltip::new("Mini player")
-                                    .build(window, cx)
-                            })
-                            .on_click(|_, _, cx| windows::toggle_mini_player(cx)),
-                        )
+                        controls.child(Self::mini_player_control(palette))
                     })
                     .child(self.lyrics_button(palette, window, cx))
                     .child(self.queue_button(palette, window, cx))
-                    .child(
-                        components::icon_button(palette, "volume", volume_icon)
-                            .test_support()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.player.update(cx, |player, cx| player.toggle_mute(cx));
-                            })),
-                    )
+                    .child(self.volume_button(palette, volume_icon, cx))
                     .when(!compact, |controls| {
-                        controls.child(
-                            div()
-                                .id("volume-slider")
-                                .group("volume-slider")
-                                .test_support()
-                                .cursor_pointer()
-                                .w(VOLUME_SLIDER_WIDTH)
-                                .h_6()
-                                .flex()
-                                .items_center()
-                                .on_mouse_down(
-                                    gpui_kit::MouseButton::Left,
-                                    cx.listener(
-                                        |this, event: &gpui_kit::MouseDownEvent, window, cx| {
-                                            this.player.update(cx, |player, cx| {
-                                                player.begin_volume_drag(
-                                                    event.position.x,
-                                                    window,
-                                                    cx,
-                                                );
-                                            });
-                                        },
-                                    ),
-                                )
-                                .child(
-                                    div()
-                                        .relative()
-                                        .w_full()
-                                        .h(VOLUME_TRACK_HEIGHT)
-                                        .rounded_full()
-                                        .bg(rgb(palette.surface_raised))
-                                        .map(|field| components::well_material(field, palette))
-                                        .child(
-                                            div()
-                                                .h_full()
-                                                .w(VOLUME_SLIDER_WIDTH * volume)
-                                                .rounded_full()
-                                                .map(|fill| components::accent_fill(fill, palette)),
-                                        )
-                                        .when(volume_dragging, |track| {
-                                            // A small label above the thumb while the
-                                            // slider is held, so the level can be read.
-                                            track.child(
-                                                div()
-                                                    .id("volume-percent")
-                                                    .test_support()
-                                                    .absolute()
-                                                    .w(VOLUME_LABEL_WIDTH)
-                                                    .left(
-                                                        volume_thumb_left
-                                                            + (VOLUME_THUMB_SIZE
-                                                                - VOLUME_LABEL_WIDTH)
-                                                                / 2.,
-                                                    )
-                                                    .bottom(Rems(1.25))
-                                                    .flex()
-                                                    .justify_center()
-                                                    .child(
-                                                        div()
-                                                            .px_2()
-                                                            .py_0p5()
-                                                            .rounded_md()
-                                                            .map(|fill| {
-                                                                components::accent_fill(
-                                                                    fill, palette,
-                                                                )
-                                                            })
-                                                            .text_color(rgb(
-                                                                palette.on_fill(palette.on_accent)
-                                                            ))
-                                                            .text_xs()
-                                                            .font_weight(
-                                                                gpui_kit::FontWeight::SEMIBOLD,
-                                                            )
-                                                            .child(format!("{volume_percent}%")),
-                                                    ),
-                                            )
-                                        })
-                                        .child(
-                                            div()
-                                                .absolute()
-                                                .left(volume_thumb_left)
-                                                .top(volume_thumb_top)
-                                                .size(VOLUME_THUMB_SIZE)
-                                                .rounded_full()
-                                                .map(|thumb| {
-                                                    components::thumb_material(thumb, palette)
-                                                })
-                                                // Only the line shows at rest; the dot
-                                                // appears while the slider is hovered
-                                                // or being dragged.
-                                                .opacity(if volume_dragging { 1. } else { 0. })
-                                                .group_hover("volume-slider", |style| {
-                                                    style.opacity(1.)
-                                                }),
-                                        ),
-                                ),
-                        )
+                        controls.child(self.volume_slider(
+                            palette,
+                            volume,
+                            volume_dragging,
+                            VOLUME_SLIDER_WIDTH,
+                            cx,
+                        ))
                     }),
             )
+            .into_any_element()
     }
 }
 
@@ -692,7 +781,11 @@ fn skip_card(
 
 impl Render for PlayerBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.bar(window, cx)
+        if appearance::Appearance::palette(cx).y2k() {
+            self.pill(window, cx)
+        } else {
+            self.bar(window, cx)
+        }
     }
 }
 
@@ -708,6 +801,8 @@ struct PlayerMetadata {
     #[cfg(test)]
     renders: usize,
     track: Option<Arc<model::Track>>,
+    /// The cover's size in Y2K's pill. `None` in Classic.
+    cover: Option<Rems>,
     image_cache: Entity<image_cache::BoundedImageCache>,
 }
 impl EventEmitter<page::PageEvent> for PlayerMetadata {}
@@ -793,10 +888,16 @@ impl PlayerMetadata {
         track: Option<&model::Track>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let art = self
+            .cover
+            .map_or(tokens::PLAYER_ARTWORK, |size| tokens::ArtworkSize {
+                size,
+                radius: size * 0.17,
+            });
         let Some(track) = track else {
             return div()
-                .size(tokens::PLAYER_ARTWORK.size)
-                .rounded(tokens::PLAYER_ARTWORK.radius)
+                .size(art.size)
+                .rounded(art.radius)
                 .bg(rgb(palette.surface_raised))
                 .into_any_element();
         };
@@ -804,7 +905,7 @@ impl PlayerMetadata {
             palette,
             &self.image_cache,
             track.artwork_url.as_deref(),
-            tokens::PLAYER_ARTWORK,
+            art,
             CadenceIcon::MusicNote,
         );
         gpui_kit::base::Button::new("player-artwork")
@@ -903,6 +1004,45 @@ impl Render for PlayerMetadata {
         let heart = track
             .as_deref()
             .and_then(|track| self.like_button(palette, track, window, cx));
+        if let Some(cover) = self.cover {
+            // The name and heart centre on the pill, under the cover's top.
+            let beside = Rems(4.);
+            return div()
+                .size_full()
+                .min_w_0()
+                .flex()
+                .items_end()
+                .gap_3()
+                .child(
+                    div()
+                        .flex_none()
+                        .size(cover)
+                        .rounded(cover * 0.17)
+                        .shadow_md()
+                        // Above the page, but no wider than itself.
+                        .occlude()
+                        .child(self.artwork_link(palette, track.as_deref(), cx)),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .h(beside)
+                        .flex()
+                        .flex_col()
+                        .justify_center()
+                        .child(Self::title_line(palette, track.as_deref(), window, cx))
+                        .child(Self::credits_line(palette, track.as_deref(), window, cx)),
+                )
+                .children(heart.map(|heart| {
+                    div()
+                        .flex_none()
+                        .h(beside)
+                        .flex()
+                        .items_center()
+                        .child(heart)
+                }))
+                .into_any_element();
+        }
         div()
             .w_full()
             .min_w_0()
@@ -919,6 +1059,7 @@ impl Render for PlayerMetadata {
                     .child(Self::credits_line(palette, track.as_deref(), window, cx)),
             )
             .children(heart)
+            .into_any_element()
     }
 }
 
@@ -1031,9 +1172,24 @@ impl QueueDrawer {
             .w(tokens::QUEUE_DRAWER_WIDTH)
             .p_6()
             .bg(rgb(palette.surface))
-            .border_l_1()
-            .border_color(rgb(palette.border))
-            .shadow_xl()
+            .map(|drawer| {
+                if palette.y2k() {
+                    // A rounded panel inside the sheet.
+                    y2k::pop(drawer, palette)
+                        .rounded(Rems(1.875))
+                        .top(y2k::PANEL_INSET)
+                        .bottom(y2k::PANEL_INSET)
+                        .right(
+                            y2k::PANEL_INSET.to_pixels(window.rem_size())
+                                - px(lyrics_view::PANEL_SLIDE * (1. - arrival)),
+                        )
+                } else {
+                    drawer
+                        .border_l_1()
+                        .border_color(rgb(palette.border))
+                        .shadow_xl()
+                }
+            })
             .flex()
             .flex_col()
             .child(
@@ -1140,8 +1296,14 @@ impl PlayerBar {
             window,
             cx,
         );
-        let track_height = TRACK_HEIGHT + (TRACK_HEIGHT_ACTIVE - TRACK_HEIGHT) * grow;
-        let thumb_size = THUMB_SIZE * grow;
+        let (track_height, thumb_size) = if palette.y2k() {
+            (Rems(0.625), if seekable { Rems(1.375) } else { Rems(0.) })
+        } else {
+            (
+                TRACK_HEIGHT + (TRACK_HEIGHT_ACTIVE - TRACK_HEIGHT) * grow,
+                THUMB_SIZE * grow,
+            )
+        };
         let rem_size = window.rem_size();
         let thumb_visible = thumb_size.to_pixels(rem_size) > MIN_VISIBLE_THUMB_SIZE;
         let hit_top = (TRACK_HEIGHT.to_pixels(rem_size) - HIT_HEIGHT) / 2.;
@@ -1282,8 +1444,7 @@ impl PlayerBar {
                         .w_full()
                         .h(track_height)
                         .rounded_full()
-                        .bg(rgb(palette.surface_raised))
-                        .map(|track| components::well_material(track, palette))
+                        .map(|track| Self::groove(track, palette))
                         .on_prepaint(move |bounds, _, _| track_bounds.set(bounds))
                         .child(
                             div()

@@ -277,11 +277,11 @@ fn ring(palette: CadencePalette) -> BoxShadow {
 /// and pushed in while held. The focus ring joins the material's own shadows
 /// instead of replacing them. Sets the hover, active and focus styles, so the
 /// caller must set none of them.
-pub(super) fn button(
-    element: Stateful<Div>,
+pub(super) fn button<E: Styled + gpui_kit::StatefulInteractiveElement>(
+    element: E,
     palette: CadencePalette,
     primary: bool,
-) -> Stateful<Div> {
+) -> E {
     let m = materials(palette);
     let (element, hover, pressed_fill, mut focused) = if primary {
         (
@@ -370,6 +370,8 @@ pub(super) fn brand_mark(palette: CadencePalette, size: Rems) -> Div {
 pub(super) const SHEET_RADIUS: f32 = 28.;
 /// Room between the sheet and the window's right, top and bottom edges.
 pub(super) const SHEET_MARGIN: Rems = Rems(0.625);
+/// Room around the queue and lyrics panels inside the sheet.
+pub(super) const PANEL_INSET: Rems = Rems(0.625);
 /// Where the selected row's tab ends, from the window's left edge.
 const TAB_LEFT: f32 = 12.;
 const TAB_SHOULDER: f32 = 22.;
@@ -594,7 +596,8 @@ const DIAL_SWEEP: f32 = 270.;
 
 /// The arc around the player's time, filled as far as the song has played.
 pub(super) fn dial_arc(palette: CadencePalette, played: f32) -> impl IntoElement {
-    let muted = rgb(palette.text_muted).opacity(0.34);
+    // Opaque, so the round caps do not show as darker dots on the arc.
+    let muted = rgb(palette.surface_raised).blend(rgb(palette.text_muted).opacity(0.34));
     let ink = rgb(palette.text);
     gpui_kit::canvas(
         |_, _, _| {},
@@ -643,6 +646,94 @@ pub(super) fn dial_arc(palette: CadencePalette, played: f32) -> impl IntoElement
 // --- The little examples in Settings ----------------------------------------
 
 /// The covers of an example: plain gradients.
+/// A clear row and the fill it fades to under the pointer, so the sheet and
+/// its tab show through the sidebar.
+pub(super) fn row_hover(palette: CadencePalette) -> (Rgba, Rgba) {
+    let fill = rgb(palette.control_hover);
+    (Rgba { a: 0., ..fill }, Rgba { a: 0.75, ..fill })
+}
+
+/// What the window remembers between frames to draw the sheet: where it was
+/// laid out, and how far the tab has slid.
+#[derive(Default)]
+pub(super) struct SheetState {
+    pub(super) bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    motion: Rc<std::cell::RefCell<TabMotion>>,
+}
+
+/// The sheet and tab, painted behind the sidebar and the page. It must be the
+/// first child of the window so that it forgets last frame's positions before
+/// either reports its own; it paints after both have.
+pub(super) fn sheet_canvas(
+    state: &SheetState,
+    target: TabTarget,
+    palette: CadencePalette,
+) -> impl IntoElement {
+    let bounds = state.bounds.clone();
+    let motion = state.motion.clone();
+    let forget = (bounds.clone(), target.clone());
+    gpui_kit::canvas(
+        move |_, _, _| {
+            forget.0.set(None);
+            forget.1.set(None);
+        },
+        move |_, _, window, cx| {
+            let Some(sheet) = bounds.get() else {
+                return;
+            };
+            let now = cx.background_executor().now();
+            let (tab, moving) = motion
+                .borrow_mut()
+                .frame(target.get(), now, cx.reduce_motion());
+            paint_sheet(
+                window,
+                palette,
+                sheet,
+                SHEET_RADIUS,
+                TAB_SHOULDER,
+                TAB_LEFT,
+                tab,
+            );
+            if moving {
+                window.request_animation_frame();
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+/// The sheet's top corners, painted over the page.
+pub(super) fn corner_canvas(state: &SheetState, palette: CadencePalette) -> impl IntoElement {
+    let bounds = state.bounds.clone();
+    gpui_kit::canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            if let Some(sheet) = bounds.get() {
+                paint_sheet_corners(window, palette, sheet);
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+/// The foot of the page, fading into the sheet.
+pub(super) fn page_fade(palette: CadencePalette) -> Div {
+    let surface = rgb(palette.surface);
+    div()
+        .absolute()
+        .bottom_0()
+        .left_0()
+        .right_0()
+        .h_6()
+        .bg(linear_gradient(
+            180.,
+            linear_color_stop(Rgba { a: 0., ..surface }, 0.),
+            linear_color_stop(surface, 1.),
+        ))
+}
+
 /// The knob of a switch.
 pub(super) const fn switch_thumb(dark: bool) -> u32 {
     if dark { 0xF1F6F9 } else { 0xFFFFFF }

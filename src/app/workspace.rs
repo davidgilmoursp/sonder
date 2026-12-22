@@ -1,4 +1,5 @@
 use super::*;
+use gpui_kit::base::ElementExt as _;
 
 use chrome::ToolbarEvent;
 use router::Router;
@@ -29,6 +30,7 @@ pub(super) struct Workspace {
     pub(super) whats_new: Entity<whats_new::WhatsNewPage>,
     pub(super) profile: Entity<profile::ProfilePage>,
     pub(super) sidebar: Entity<sidebar::Sidebar>,
+    pub(super) sheet: y2k::SheetState,
     pub(super) toolbar: Entity<chrome::Toolbar>,
     pub(super) player_bar: Entity<player_bar::PlayerBar>,
     pub(super) queue_drawer: Entity<player_bar::QueueDrawer>,
@@ -390,6 +392,8 @@ impl Workspace {
             },
         ));
         let player_bar = cx.new(player_bar::PlayerBar::new);
+        let sidebar_width = sidebar.read(cx).shown_width();
+        player_bar.update(cx, |bar, _| bar.sidebar_width = sidebar_width);
         subscriptions.push(cx.subscribe(&player_bar, Workspace::handle_page_event));
         subscriptions.push(cx.subscribe(
             &player_bar,
@@ -482,6 +486,7 @@ impl Workspace {
             whats_new,
             profile,
             sidebar,
+            sheet: y2k::SheetState::default(),
             toolbar,
             player_bar,
             queue_drawer,
@@ -800,10 +805,10 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::dismiss_overlay))
             .on_action(cx.listener(Self::toggle_playback))
             .on_mouse_move(
-                cx.listener(|this, event: &gpui_kit::MouseMoveEvent, window, cx| {
+                cx.listener(|this, event: &gpui_kit::MouseMoveEvent, _, cx| {
                     this.player.update(cx, |player, cx| {
                         if player.volume_dragging() {
-                            player.drag_volume(event.position.x, window, cx);
+                            player.drag_volume(event.position.x, cx);
                         }
                     });
                 }),
@@ -825,52 +830,85 @@ impl Render for Workspace {
             .font_family(y2k::font_family(palette))
             .text_color(rgb(palette.text))
             .child(smooth_scroll::input(self.wheel_scroll.clone()))
-            .child(
-                div()
+            .map(|root| {
+                // The page and everything that slides over it.
+                let page = div()
                     .relative()
                     .flex_1()
-                    .min_h_0()
+                    .min_w_0()
                     .flex()
-                    .child(self.sidebar.clone())
+                    .flex_col()
+                    // Y2K's sheet is already painted underneath.
+                    .when(!palette.y2k(), |body| body.bg(rgb(palette.surface)))
+                    // A margin of one pixel leaves the sheet's edge showing.
+                    .when(palette.y2k(), |body| body.mt(px(1.)).mx(px(1.)))
+                    .when(!overlay_toolbar, |body| body.child(self.toolbar.clone()))
                     .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_hidden()
+                            .child(self.page()),
+                    )
+                    // Y2K's page fades out above the player instead of being cut.
+                    .when(palette.y2k(), |body| body.child(y2k::page_fade(palette)))
+                    .when(overlay_toolbar, |body| {
+                        body.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .right_0()
+                                .child(self.toolbar.clone()),
+                        )
+                    })
+                    .when(lyrics_view == Some(LyricsView::Page), |body| {
+                        body.child(self.lyrics.clone())
+                    });
+                let strip = (lyrics_view == Some(LyricsView::Strip)).then(|| self.lyrics.clone());
+                let row = div().relative().flex_1().min_h_0().flex();
+                let panels = |row: Div| {
+                    row.when(queue_shown, |row| row.child(self.queue_drawer.clone()))
+                        .when(lyrics_view == Some(LyricsView::Panel), |row| {
+                            row.child(self.lyrics.clone())
+                        })
+                };
+                if !palette.y2k() {
+                    return root
+                        .child(panels(row.child(self.sidebar.clone()).child(page)))
+                        .children(strip)
+                        .child(self.player_bar.clone());
+                }
+                // Y2K: the rail stands beside one sheet, which holds the page
+                // and the player floating under it.
+                let target = self.sidebar.read(cx).tab_target();
+                let bounds = self.sheet.bounds.clone();
+                let sheet = div()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .my(y2k::SHEET_MARGIN)
+                    .mr(y2k::SHEET_MARGIN)
+                    .flex()
+                    .flex_col()
+                    .on_prepaint(move |value, _, _| bounds.set(Some(value)))
+                    .child(panels(
                         div()
                             .relative()
                             .flex_1()
-                            .min_w_0()
+                            .min_h_0()
                             .flex()
-                            .flex_col()
-                            .bg(rgb(palette.surface))
-                            .when(!overlay_toolbar, |body| body.child(self.toolbar.clone()))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_h_0()
-                                    .overflow_hidden()
-                                    .child(self.page()),
-                            )
-                            .when(overlay_toolbar, |body| {
-                                body.child(
-                                    div()
-                                        .absolute()
-                                        .top_0()
-                                        .left_0()
-                                        .right_0()
-                                        .child(self.toolbar.clone()),
-                                )
-                            })
-                            .when(lyrics_view == Some(LyricsView::Page), |body| {
-                                body.child(self.lyrics.clone())
-                            }),
-                    )
-                    .when(queue_shown, |root| root.child(self.queue_drawer.clone()))
-                    .when(lyrics_view == Some(LyricsView::Panel), |root| {
-                        root.child(self.lyrics.clone())
-                    }),
-            )
-            .when(lyrics_view == Some(LyricsView::Strip), |root| {
-                root.child(self.lyrics.clone())
+                            .child(page)
+                            .child(y2k::corner_canvas(&self.sheet, palette)),
+                    ))
+                    .children(strip)
+                    .child(self.player_bar.clone());
+                root.child(
+                    row.child(y2k::sheet_canvas(&self.sheet, target, palette))
+                        .child(self.sidebar.clone())
+                        .child(sheet),
+                )
             })
-            .child(self.player_bar.clone())
             .when_some(self.intro.clone(), |root, intro| root.child(intro))
             .when_some(scrim, |root, scrim| root.child(deferred(scrim)))
             .when_some(action_notice, |root, notice| root.child(notice))

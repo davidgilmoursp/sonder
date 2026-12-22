@@ -583,7 +583,37 @@ impl HomePage {
     ) -> AnyElement {
         let cache = services::AppServices::image_cache(cx);
         let dark = palette.dark;
+        let y2k = palette.y2k();
+        let tile_height = if y2k { 72. } else { 64. };
+        // Y2K sets the cover into the pearl instead of flush with its edge.
+        let inset = tokens::ArtworkSize {
+            size: rem(52.),
+            radius: rem(if shortcut.round { 26. } else { 14. }),
+        };
         let cover: AnyElement = match (shortcut.url.as_deref(), shortcut.tint) {
+            (url, tint) if y2k => div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(match (url, tint) {
+                    (None, Some(hue)) => div()
+                        .size(inset.size)
+                        .rounded(inset.radius)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(tile_tint(hue, dark))
+                        .child(components::icon(
+                            shortcut.icon,
+                            Rems(1.375),
+                            palette.text_primary,
+                        ))
+                        .into_any_element(),
+                    _ => components::artwork(palette, &cache, url, inset, shortcut.icon)
+                        .into_any_element(),
+                })
+                .into_any_element(),
             (None, Some(hue)) => div()
                 .size_full()
                 .flex()
@@ -591,12 +621,7 @@ impl HomePage {
                 .justify_center()
                 .rounded_tl(rem(TILE_RADIUS))
                 .rounded_bl(rem(TILE_RADIUS))
-                .bg(gpui_kit::Hsla {
-                    h: hue / 360.,
-                    s: if dark { 0.18 } else { 0.30 },
-                    l: if dark { 0.34 } else { 0.86 },
-                    a: 1.,
-                })
+                .bg(tile_tint(hue, dark))
                 .child(div().opacity(0.55).child(components::icon(
                     shortcut.icon,
                     Rems(1.625),
@@ -638,7 +663,7 @@ impl HomePage {
                 .test_support()
                 .absolute()
                 .right(rem(12.))
-                .top(rem(16.))
+                .top(rem((tile_height - 32.) / 2.))
                 .size(rem(32.))
                 .rounded_full()
                 .map(|button| {
@@ -666,13 +691,19 @@ impl HomePage {
             .relative()
             .w_full()
             .min_w_0()
-            .h(rem(64.))
+            .h(rem(tile_height))
             .justify_start()
             .overflow_hidden()
-            .rounded(rem(TILE_RADIUS))
-            .bg(rgb(palette.card))
-            .hover(|style| style.bg(rgb(palette.card_hover)))
-            .child(div().size(rem(64.)).flex_none().child(cover))
+            .map(|tile| {
+                if y2k {
+                    y2k::button(tile.rounded(rem(22.)), palette, false)
+                } else {
+                    tile.rounded(rem(TILE_RADIUS))
+                        .bg(rgb(palette.card))
+                        .hover(|style| style.bg(rgb(palette.card_hover)))
+                }
+            })
+            .child(div().size(rem(tile_height)).flex_none().child(cover))
             .child(
                 row_text(palette, shortcut.title, shortcut.detail)
                     .ml(rem(12.))
@@ -1144,7 +1175,11 @@ impl Render for HomePage {
         let palette = appearance::Appearance::palette(cx);
         // Room for the page in the pixels it comes to at 100% zoom: the window
         // less the sidebar and the page's own margins.
-        let room = window.viewport_size().width / window.rem_size() * 16. - PAGE_CHROME;
+        let mut room = window.viewport_size().width / window.rem_size() * 16. - PAGE_CHROME;
+        // Y2K's sheet keeps a margin from the window's edge.
+        if palette.y2k() {
+            room -= y2k::SHEET_MARGIN.0 * 16. + 2.;
+        }
         let layout = Layout::for_room(room);
         let shortcuts: Vec<AnyElement> = self
             .shortcuts(cx)
@@ -1304,6 +1339,16 @@ impl Layout {
     }
 }
 
+/// The fill of a shortcut tile that has a colour in place of a cover.
+fn tile_tint(hue: f32, dark: bool) -> gpui_kit::Hsla {
+    gpui_kit::Hsla {
+        h: hue / 360.,
+        s: if dark { 0.18 } else { 0.30 },
+        l: if dark { 0.34 } else { 0.86 },
+        a: 1.,
+    }
+}
+
 /// The width of `count` of the narrowest covers in a row.
 fn row_width(count: usize) -> f32 {
     MIX_COVER_MIN * count as f32 + GRID_GAP * (count - 1) as f32
@@ -1324,6 +1369,7 @@ fn heading(palette: CadencePalette, id: String, text: SharedString, size: f32) -
         .text_size(rem(size))
         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
         .text_color(rgb(palette.text_primary))
+        .map(|heading| components::heading_face(heading, palette))
         .child(text)
 }
 

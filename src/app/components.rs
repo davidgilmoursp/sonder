@@ -457,11 +457,11 @@ pub(super) fn play_circle(palette: CadencePalette, id: impl Into<ElementId>) -> 
 
 /// The fill of a primary control: Classic's solid ink with its own `hover`, or
 /// Y2K's candy. Sets the hover style, so the caller must not.
-pub(super) fn accent_surface(
-    element: Stateful<Div>,
+pub(super) fn accent_surface<E: Styled + gpui_kit::StatefulInteractiveElement>(
+    element: E,
     palette: CadencePalette,
     hover: impl FnOnce(gpui_kit::StyleRefinement) -> gpui_kit::StyleRefinement,
-) -> Stateful<Div> {
+) -> E {
     if palette.y2k() {
         y2k::button(element, palette, true)
     } else {

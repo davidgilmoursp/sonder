@@ -533,7 +533,14 @@ impl LyricsPane {
             .font_weight(gpui_kit::FontWeight::BOLD)
             .line_height(relative(1.2))
             .text_size(size)
-            .text_color(rgb(palette.text_primary))
+            // Y2K sets the line being sung in its accent.
+            .text_color(rgb(
+                if synced && size.0 > (scale.current.0 + scale.near.0) / 2. {
+                    palette.marked(palette.text_primary)
+                } else {
+                    palette.text_primary
+                },
+            ))
             .opacity(strength)
             .when(synced, |row| {
                 row.cursor_pointer()
@@ -872,16 +879,27 @@ impl Render for LyricsPane {
             return div()
                 .id("lyrics-strip")
                 .test_support()
-                .w_full()
+                // Y2K's strip is a pearl capsule as wide as the player.
+                .when(!palette.y2k(), |strip| strip.w_full())
                 .h_12()
                 .flex_none()
                 .flex()
                 .items_center()
                 .justify_center()
                 .px_6()
-                .bg(rgb(palette.lyrics_backdrop))
-                .border_t_1()
-                .border_color(rgb(palette.border))
+                .map(|strip| {
+                    if palette.y2k() {
+                        y2k::pearl(strip, palette)
+                            .mx(Rems(1.3125))
+                            .mt_2()
+                            .rounded_full()
+                    } else {
+                        strip
+                            .bg(rgb(palette.lyrics_backdrop))
+                            .border_t_1()
+                            .border_color(rgb(palette.border))
+                    }
+                })
                 .child(
                     div()
                         .max_w_full()
@@ -1051,9 +1069,22 @@ impl Render for LyricsPane {
                     f32::from(window.rem_size()),
                 )))
                 .p_6()
-                .border_l_1()
-                .border_color(rgb(palette.border))
-                .shadow_xl()
+                .map(|panel| {
+                    if palette.y2k() {
+                        // A rounded panel inside the sheet.
+                        y2k::pop(panel, palette)
+                            .rounded(Rems(1.875))
+                            .top(y2k::PANEL_INSET)
+                            .bottom(y2k::PANEL_INSET)
+                            .right(px(f32::from(y2k::PANEL_INSET.to_pixels(window.rem_size()))
+                                - PANEL_SLIDE * (1. - arrival)))
+                    } else {
+                        panel
+                            .border_l_1()
+                            .border_color(rgb(palette.border))
+                            .shadow_xl()
+                    }
+                })
                 .child(header)
                 .child(
                     div()

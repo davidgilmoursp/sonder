@@ -52,6 +52,8 @@ pub(super) struct Player {
     volume: f32,
     volume_before_mute: f32,
     volume_dragging: bool,
+    /// Where the volume slider was last drawn, which a drag is measured against.
+    volume_slider: Rc<Cell<Bounds<Pixels>>>,
     error: Option<SharedString>,
     problem: Option<PlaybackProblem>,
     /// The last connection attempt failed; a play can't start until one works.
@@ -83,6 +85,7 @@ impl Player {
             volume: 0.72,
             volume_before_mute: 0.72,
             volume_dragging: false,
+            volume_slider: Rc::default(),
             error: None,
             problem: None,
             connect_failed: false,
@@ -187,6 +190,10 @@ impl Player {
 
     pub(super) fn volume(&self) -> f32 {
         self.volume
+    }
+
+    pub(super) fn volume_slider(&self) -> Rc<Cell<Bounds<Pixels>>> {
+        self.volume_slider.clone()
     }
 
     pub(super) fn volume_dragging(&self) -> bool {
@@ -476,24 +483,16 @@ impl Player {
         cx.notify();
     }
 
-    pub(super) fn begin_volume_drag(
-        &mut self,
-        pointer_x: Pixels,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn begin_volume_drag(&mut self, pointer_x: Pixels, cx: &mut Context<Self>) {
         self.volume_dragging = true;
-        self.drag_volume(pointer_x, window, cx);
+        self.drag_volume(pointer_x, cx);
     }
 
-    pub(super) fn drag_volume(
-        &mut self,
-        pointer_x: Pixels,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
-        let window_width = window.viewport_size().width;
-        self.volume = volume_for_pointer(pointer_x, window_width, window.rem_size());
+    pub(super) fn drag_volume(&mut self, pointer_x: Pixels, cx: &mut Context<Self>) {
+        let Some(volume) = volume_for_pointer(pointer_x, self.volume_slider.get()) else {
+            return;
+        };
+        self.volume = volume;
         if self.volume > 0. {
             self.volume_before_mute = self.volume;
         }

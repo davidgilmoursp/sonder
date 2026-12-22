@@ -2,9 +2,17 @@ use super::*;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+
+/// Set by `--y2k-preview`, which draws the scenes in the Y2K theme.
+static Y2K_PREVIEW: AtomicBool = AtomicBool::new(false);
+/// Interface zoom for that preview, in percent. 0 leaves the default.
+static Y2K_ZOOM: AtomicU16 = AtomicU16::new(0);
 
 #[derive(Clone, Copy)]
 enum Scene {
+    /// Settings on the Themes tab, drawn only by the Y2K preview.
+    SettingsThemes,
     Artist,
     ArtistLoading,
     ArtistDiscography,
@@ -259,6 +267,16 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
         fonts::register(cx).expect("bundled Inter fonts");
     });
     let mut backend = cx.update(|cx| initialize(cx, theme));
+    if Y2K_PREVIEW.load(Ordering::Relaxed) {
+        cx.update(|cx| {
+            services::AppServices::set_theme_style(ThemeStyle::Y2k, cx);
+            if let Some(zoom) =
+                crate::storage::UiZoom::from_percent(Y2K_ZOOM.load(Ordering::Relaxed))
+            {
+                appearance::Appearance::set_ui_zoom(zoom, cx).unwrap();
+            }
+        });
+    }
     let height = if matches!(scene, Scene::ReadmeGlaiveDocked) {
         640.
     } else if matches!(scene, Scene::ReadmeGlaive) {
@@ -619,7 +637,8 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
                 | Scene::SettingsVoice
                 | Scene::SettingsAudio
                 | Scene::SettingsAudioShaped
-                | Scene::SettingsVisual => {
+                | Scene::SettingsVisual
+                | Scene::SettingsThemes => {
                     workspace.open_settings(cx);
                     if matches!(scene, Scene::SettingsAudioShaped) {
                         services::AppServices::apply_equalizer(
@@ -938,7 +957,7 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
         }
         Scene::SettingsAudio | Scene::SettingsAudioShaped => {
             cx.update_window(handle.into(), |_, window, cx| {
-                window.click(("settings-tab", 2usize), cx);
+                window.click(("settings-tab", 3usize), cx);
             })
             .unwrap();
             settle(&mut cx, handle.into());
@@ -958,23 +977,30 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
             .unwrap();
             settle(&mut cx, handle.into());
         }
-        Scene::SettingsAutoplayOff => {
+        Scene::SettingsThemes => {
             cx.update_window(handle.into(), |_, window, cx| {
-                window.click(("settings-tab", 2usize), cx);
+                window.click(("settings-tab", 1usize), cx);
             })
             .unwrap();
             settle(&mut cx, handle.into());
         }
-        Scene::SettingsVoice => {
+        Scene::SettingsAutoplayOff => {
             cx.update_window(handle.into(), |_, window, cx| {
                 window.click(("settings-tab", 3usize), cx);
             })
             .unwrap();
             settle(&mut cx, handle.into());
         }
-        Scene::SettingsCache => {
+        Scene::SettingsVoice => {
             cx.update_window(handle.into(), |_, window, cx| {
                 window.click(("settings-tab", 4usize), cx);
+            })
+            .unwrap();
+            settle(&mut cx, handle.into());
+        }
+        Scene::SettingsCache => {
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.click(("settings-tab", 5usize), cx);
             })
             .unwrap();
             settle(&mut cx, handle.into());
@@ -1817,6 +1843,48 @@ pub(crate) fn run() {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/visual/baseline"));
     let artifacts = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/ui-artifacts");
+    // Every scene in Y2K, to target/y2k-review. Y2K_SCENES (comma-separated
+    // names), Y2K_WIDTHS and Y2K_ZOOM narrow or change the set.
+    if std::env::args().any(|argument| argument == "--y2k-preview") {
+        Y2K_PREVIEW.store(true, Ordering::Relaxed);
+        let previews = artifacts.with_file_name("y2k-review");
+        std::fs::create_dir_all(&previews).expect("preview directory");
+        let list = |name: &str| std::env::var(name).ok();
+        let wanted = list("Y2K_SCENES");
+        let widths: Vec<f32> = list("Y2K_WIDTHS")
+            .unwrap_or_else(|| "1280,900".into())
+            .split(',')
+            .map(|width| width.parse().expect("a width"))
+            .collect();
+        let zoom = list("Y2K_ZOOM").map_or(0, |zoom| zoom.parse().expect("a percentage"));
+        Y2K_ZOOM.store(zoom, Ordering::Relaxed);
+        let mut all = scenes();
+        all.push(("settings-themes", Scene::SettingsThemes));
+        for (name, scene) in all {
+            if let Some(wanted) = &wanted
+                && !wanted.split(',').any(|wanted| wanted == name)
+            {
+                continue;
+            }
+            for (appearance, theme) in [
+                ("dark", ThemePreference::Dark),
+                ("light", ThemePreference::Light),
+            ] {
+                for width in &widths {
+                    let image = capture(scene, theme, *width);
+                    let suffix = if zoom == 0 {
+                        String::new()
+                    } else {
+                        format!("-zoom{zoom}")
+                    };
+                    let path = previews.join(format!("{name}-{appearance}-{width}{suffix}.png"));
+                    save_artifact(&image, &path);
+                    println!("{}", path.display());
+                }
+            }
+        }
+        return;
+    }
     if std::env::args().any(|argument| argument == "--lyrics-browse-preview") {
         let previews = artifacts.with_file_name("lyrics-browse-previews");
         std::fs::create_dir_all(&previews).expect("preview directory");
