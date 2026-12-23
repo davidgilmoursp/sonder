@@ -8532,3 +8532,79 @@ fn pressing_the_dial_switches_between_time_left_and_time_played() {
     fixture.update(|window, cx| window.click("time-dial", cx));
     assert_eq!(label(&mut fixture), "Time left -4:00");
 }
+
+#[test]
+fn switching_back_from_new_restores_classic() {
+    let mut fixture = Fixture::new(true);
+    let look = |fixture: &mut Fixture| {
+        fixture.update(|_, cx| {
+            let palette = appearance::Appearance::palette(cx);
+            (
+                appearance::Appearance::style(cx),
+                palette.canvas,
+                palette.accent,
+                palette.selection,
+            )
+        })
+    };
+    let classic = look(&mut fixture);
+    fixture.update(|window, cx| window.click(("settings-tab", 1usize), cx));
+    fixture.update(|window, cx| window.click("settings-theme-new", cx));
+    let new = look(&mut fixture);
+    assert_eq!(new.0, ThemeStyle::New);
+    assert_ne!((new.1, new.2), (classic.1, classic.2));
+    // The chosen selection colour is the listener's in New too.
+    assert_eq!(new.3, classic.3);
+    fixture.update(|window, cx| window.click("settings-theme-classic", cx));
+    assert_eq!(look(&mut fixture), classic);
+}
+
+#[test]
+fn new_keeps_the_search_bar_in_one_place_and_the_empty_arrow_does_nothing() {
+    let mut fixture = Fixture::new(false);
+    fixture.update(|window, cx| appearance::Appearance::set_style(ThemeStyle::New, window, cx));
+    fixture.play(credited_track());
+    let field =
+        |fixture: &mut Fixture| fixture.update(|window, _| window.find("search-field").bounds());
+
+    fixture.update(|window, cx| window.click("nav-home", cx));
+    assert_eq!(fixture.route(), Route::Home);
+    let home = field(&mut fixture);
+    fixture.update(|window, cx| window.click("detail-back", cx));
+    assert_eq!(
+        fixture.route(),
+        Route::Home,
+        "there is nowhere to go back to"
+    );
+
+    fixture.update(|window, cx| window.click(("player-artist", 0usize), cx));
+    assert_eq!(fixture.route(), Route::Artist);
+    assert_eq!(field(&mut fixture), home);
+
+    fixture.update(|window, cx| window.click("player-title", cx));
+    assert_eq!(fixture.route(), Route::Album);
+    assert_eq!(field(&mut fixture), home);
+
+    fixture.update(|window, cx| window.click("detail-back", cx));
+    assert_eq!(fixture.route(), Route::Artist, "a live arrow goes back");
+}
+
+#[test]
+fn new_asks_for_no_frames_while_nothing_moves() {
+    let mut fixture = Fixture::new(false);
+    fixture.update(|window, cx| appearance::Appearance::set_style(ThemeStyle::New, window, cx));
+    // A paused song, so nothing on screen is meant to move.
+    fixture.play(track(0));
+    let frames = |fixture: &mut Fixture, count: usize| {
+        let mut with_work = 0;
+        for _ in 0..count {
+            let work = fixture.update(|window, cx| window.simulate_next_frame(cx));
+            with_work += usize::from(work > 0);
+            fixture.cx.advance_clock(Duration::from_millis(16));
+        }
+        with_work
+    };
+    // Page arrivals finish first.
+    frames(&mut fixture, 120);
+    assert_eq!(frames(&mut fixture, 30), 0);
+}

@@ -2,18 +2,20 @@ use super::*;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU16, Ordering};
 
-/// Set by `--y2k-preview`, which draws the scenes in the Y2K theme.
-static Y2K_PREVIEW: AtomicBool = AtomicBool::new(false);
+/// Set by `--y2k-preview` or `--new-preview`, which draw the scenes in that
+/// theme.
+static PREVIEW_STYLE: OnceLock<ThemeStyle> = OnceLock::new();
 /// Interface zoom for that preview, in percent. 0 leaves the default.
-static Y2K_ZOOM: AtomicU16 = AtomicU16::new(0);
+static PREVIEW_ZOOM: AtomicU16 = AtomicU16::new(0);
 
 #[derive(Clone, Copy)]
 enum Scene {
-    /// Settings on the Themes tab, drawn only by the Y2K preview.
+    /// Settings on the Themes tab, drawn only by the theme previews.
     SettingsThemes,
-    /// The small window in either shape, drawn only by the Y2K preview.
+    /// The small window in either shape, drawn only by the theme previews.
     Mini(crate::app::mini_player::Shape),
     /// The dial over an hour-long song, and with no song, for the preview.
     DialLong,
@@ -272,11 +274,11 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
         fonts::register(cx).expect("bundled Inter fonts");
     });
     let mut backend = cx.update(|cx| initialize(cx, theme));
-    if Y2K_PREVIEW.load(Ordering::Relaxed) {
+    if let Some(&style) = PREVIEW_STYLE.get() {
         cx.update(|cx| {
-            services::AppServices::set_theme_style(ThemeStyle::Y2k, cx);
+            services::AppServices::set_theme_style(style, cx);
             if let Some(zoom) =
-                crate::storage::UiZoom::from_percent(Y2K_ZOOM.load(Ordering::Relaxed))
+                crate::storage::UiZoom::from_percent(PREVIEW_ZOOM.load(Ordering::Relaxed))
             {
                 appearance::Appearance::set_ui_zoom(zoom, cx).unwrap();
             }
@@ -1733,8 +1735,8 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
         .expect("queue pointer state");
         settle(&mut cx, handle.into());
     }
-    // These measure Classic's layout; Y2K's page ends above the player.
-    if !Y2K_PREVIEW.load(Ordering::Relaxed)
+    // These measure Classic's layout; the other looks place the page anew.
+    if PREVIEW_STYLE.get().is_none()
         && matches!(
             scene,
             Scene::Artist
@@ -1895,21 +1897,29 @@ pub(crate) fn run() {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/visual/baseline"));
     let artifacts = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/ui-artifacts");
-    // Every scene in Y2K, to target/y2k-review. Y2K_SCENES (comma-separated
-    // names), Y2K_WIDTHS and Y2K_ZOOM narrow or change the set.
-    if std::env::args().any(|argument| argument == "--y2k-preview") {
-        Y2K_PREVIEW.store(true, Ordering::Relaxed);
-        let previews = artifacts.with_file_name("y2k-review");
+    // Every scene in another theme: --y2k-preview to target/y2k-review and
+    // --new-preview to target/new-review. <PREFIX>_SCENES (comma-separated
+    // names), <PREFIX>_WIDTHS and <PREFIX>_ZOOM narrow or change the set, with
+    // the prefix Y2K or NEW.
+    let preview = [
+        ("--y2k-preview", ThemeStyle::Y2k, "Y2K", "y2k-review"),
+        ("--new-preview", ThemeStyle::New, "NEW", "new-review"),
+    ]
+    .into_iter()
+    .find(|(flag, ..)| std::env::args().any(|argument| argument == *flag));
+    if let Some((_, style, prefix, folder)) = preview {
+        PREVIEW_STYLE.set(style).expect("set once");
+        let previews = artifacts.with_file_name(folder);
         std::fs::create_dir_all(&previews).expect("preview directory");
-        let list = |name: &str| std::env::var(name).ok();
-        let wanted = list("Y2K_SCENES");
-        let widths: Vec<f32> = list("Y2K_WIDTHS")
+        let list = |name: &str| std::env::var(format!("{prefix}_{name}")).ok();
+        let wanted = list("SCENES");
+        let widths: Vec<f32> = list("WIDTHS")
             .unwrap_or_else(|| "1280,900".into())
             .split(',')
             .map(|width| width.parse().expect("a width"))
             .collect();
-        let zoom = list("Y2K_ZOOM").map_or(0, |zoom| zoom.parse().expect("a percentage"));
-        Y2K_ZOOM.store(zoom, Ordering::Relaxed);
+        let zoom = list("ZOOM").map_or(0, |zoom| zoom.parse().expect("a percentage"));
+        PREVIEW_ZOOM.store(zoom, Ordering::Relaxed);
         let mut all = scenes();
         use crate::app::mini_player::Shape;
         all.push(("settings-themes", Scene::SettingsThemes));
@@ -1928,8 +1938,8 @@ pub(crate) fn run() {
                 ("light", ThemePreference::Light),
             ] {
                 for width in &widths {
-                    // Some scenes reach for a row the shorter Y2K page
-                    // has not drawn. Note it and carry on.
+                    // Some scenes reach for a row a shorter page has not
+                    // drawn. Note it and carry on.
                     let Ok(image) = std::panic::catch_unwind(|| capture(scene, theme, *width))
                     else {
                         println!("SKIPPED {name} {appearance} {width}");
