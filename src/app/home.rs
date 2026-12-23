@@ -613,6 +613,14 @@ impl HomePage {
                         .into_any_element(),
                 })
                 .into_any_element(),
+            (None, Some(_)) if palette.new_look() => new_look::tile_icon(
+                palette,
+                shortcut.icon,
+                shortcut.icon == CadenceIcon::HeartFilled,
+                Rems(1.25),
+                rem(TILE_RADIUS),
+            )
+            .into_any_element(),
             (None, Some(hue)) => div()
                 .size_full()
                 .flex()
@@ -733,6 +741,15 @@ impl HomePage {
                     // A pearl chip.
                     y2k::button(link.px_3().py_1().rounded_full(), palette, false)
                         .text_color(rgb(palette.text))
+                } else if palette.new_look() {
+                    // A small button, as the mockup draws it.
+                    new_look::button(
+                        link.h_8().px_3p5().flex().items_center().rounded_full(),
+                        palette,
+                        false,
+                    )
+                    .text_size(rem(13.))
+                    .text_color(rgb(palette.text_primary))
                 } else {
                     link.hover(|style| style.text_color(rgb(palette.text_primary)))
                 }
@@ -957,7 +974,7 @@ impl HomePage {
                                 .truncate()
                                 .text_size(rem(20.))
                                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                .text_color(rgb(palette.on_fill(palette.text_primary)))
+                                .text_color(rgb(palette.on_candy(palette.text_primary)))
                                 .child("Friday drops, picked for you"),
                         )
                         .child(
@@ -965,7 +982,7 @@ impl HomePage {
                                 .w_full()
                                 .truncate()
                                 .text_size(rem(14.))
-                                .text_color(rgb(palette.on_fill(palette.text_muted)))
+                                .text_color(rgb(palette.on_candy(palette.text_muted)))
                                 .child(format!(
                                     "Release Radar · {}",
                                     radar.description.clone().unwrap_or_default()
@@ -1186,6 +1203,8 @@ impl Render for HomePage {
         // Y2K's sheet keeps a margin from the window's edge.
         if palette.y2k() {
             room -= y2k::SHEET_MARGIN.0 * 16. + 2.;
+        } else if palette.new_look() {
+            room -= new_look::CARD_MARGIN.0 * 16.;
         }
         let layout = Layout::for_room(room);
         let shortcuts: Vec<AnyElement> = self
@@ -1287,7 +1306,7 @@ impl Render for HomePage {
                     .child(
                         div()
                             .p_8()
-                            .pt_3()
+                            .map(|page| components::title_inset(page, palette))
                             .pr(px(48.))
                             .w_full()
                             .child(

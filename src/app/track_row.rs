@@ -730,7 +730,7 @@ impl RenderOnce for TrackRow {
                             },
                             tokens::CONTROL_ICON,
                             if self.current {
-                                palette.on_fill(palette.text_primary)
+                                palette.on_candy(palette.text_primary)
                             } else {
                                 palette.text_primary
                             },

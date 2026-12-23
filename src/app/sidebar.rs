@@ -118,8 +118,13 @@ fn row_fill(
     window: &mut Window,
     cx: &App,
 ) -> gpui_kit::Rgba {
-    if palette.y2k() {
-        let (clear, lit) = y2k::row_hover(palette);
+    if palette.y2k() || palette.new_look() {
+        // New's selected row is painted by its material over this.
+        let (clear, lit) = if palette.y2k() {
+            y2k::row_hover(palette)
+        } else {
+            new_look::row_hover(palette)
+        };
         match hover {
             Some(hover) if !selected => hover.color_over(window, clear, lit, cx.reduce_motion()),
             _ => clear,
@@ -129,6 +134,24 @@ fn row_fill(
             || rgb(base),
             |hover| hover.color(window, base, palette.control_hover, cx.reduce_motion()),
         )
+    }
+}
+
+/// New raises the row of the page you are on; the others leave it as it is.
+fn selected_material<E: Styled>(fill: E, palette: CadencePalette, selected: bool) -> E {
+    if palette.new_look() && selected {
+        new_look::selected(fill, palette).rounded(new_look::ROW_RADIUS)
+    } else {
+        fill
+    }
+}
+
+/// A nav row's keyboard focus ring, beside its material's own shadows.
+fn row_focus(palette: CadencePalette, selected: bool) -> Vec<gpui_kit::BoxShadow> {
+    if palette.new_look() && selected {
+        new_look::selected_focus(palette)
+    } else {
+        components::inset_focus_ring(palette)
     }
 }
 
@@ -398,6 +421,9 @@ impl Sidebar {
                 .w_full()
                 .min_w_0()
                 .map(|row| match (palette.y2k(), selected) {
+                    (false, _) if palette.new_look() => {
+                        selected_material(row.rounded(new_look::ROW_RADIUS), palette, selected)
+                    }
                     (false, _) => row.bg(rgb(base)).rounded_lg(),
                     (true, true) => y2k::pearl(row, palette).rounded_full(),
                     (true, false) => row.rounded_full(),
@@ -418,6 +444,11 @@ impl Sidebar {
                     palette.text
                 }))
                 .map(|row| match (palette.y2k(), selected) {
+                    (false, true) if palette.new_look() => row,
+                    (false, false) if palette.new_look() => {
+                        let hover = new_look::veil(palette);
+                        row.hover(move |style| style.bg(hover))
+                    }
                     (false, _) => row.hover(move |style| style.bg(rgb(palette.control_hover))),
                     (true, true) => row,
                     (true, false) => {
@@ -742,8 +773,9 @@ impl Sidebar {
             .gap_3()
             .pr(NAV_ROW_PAD)
             .bg(fill_color)
+            .map(|fill| selected_material(fill, palette, selected))
             .when(focus_visible, |fill| {
-                fill.shadow(components::inset_focus_ring(palette))
+                fill.shadow(row_focus(palette, selected))
             })
             .child(
                 div()
@@ -835,8 +867,9 @@ impl Sidebar {
             .relative()
             .pr(NAV_ROW_PAD)
             .bg(fill_color)
+            .map(|fill| selected_material(fill, palette, selected))
             .when(focus_visible, |fill| {
-                fill.shadow(components::inset_focus_ring(palette))
+                fill.shadow(row_focus(palette, selected))
             })
             .child(
                 div()
@@ -1164,7 +1197,10 @@ impl Sidebar {
                                     .w_full()
                                     .min_w_0()
                                     .map(|row| match (palette.y2k(), selected) {
-                                        (false, _) => row.bg(rgb(base)).rounded_lg(),
+                                        (false, _) if palette.new_look() => {
+                        selected_material(row.rounded(new_look::ROW_RADIUS), palette, selected)
+                    }
+                    (false, _) => row.bg(rgb(base)).rounded_lg(),
                                         (true, true) => y2k::pearl(row, palette).rounded_full(),
                                         (true, false) => row.rounded_full(),
                                     })
@@ -1272,11 +1308,17 @@ impl Sidebar {
                                     let row = if let Some(hover) = this
                                         .playlist_hover
                                         .transition(index, cx.background_executor().now())
-                                        // Y2K's selected capsule keeps its own fill.
-                                        .filter(|_| !(palette.y2k() && selected))
+                                        // A selected row with a material keeps it.
+                                        .filter(|_| {
+                                            !((palette.y2k() || palette.new_look()) && selected)
+                                        })
                                     {
-                                        if palette.y2k() {
-                                            let (clear, lit) = y2k::row_hover(palette);
+                                        if palette.y2k() || palette.new_look() {
+                                            let (clear, lit) = if palette.y2k() {
+                                                y2k::row_hover(palette)
+                                            } else {
+                                                new_look::row_hover(palette)
+                                            };
                                             hover.apply_over(row, window, clear, lit, reduce_motion)
                                         } else {
                                             hover.apply(
@@ -1528,7 +1570,8 @@ impl Sidebar {
             .flex_none()
             .overflow_hidden()
             // Y2K's rail is the bare canvas, so the sheet's tab shows through.
-            .when(!palette.y2k(), |rail| {
+            // New's rail is the bare frame.
+            .when(!palette.y2k() && !palette.new_look(), |rail| {
                 rail.bg(rgb(palette.canvas))
                     .border_r_1()
                     .border_color(rgb(palette.border))

@@ -355,7 +355,9 @@ impl Workspace {
         );
         let toolbar = cx.new(|cx| chrome::Toolbar::new(backend.clone(), window, cx));
         let artist_header = artist.read(cx).header_motion.clone();
-        toolbar.update(cx, |toolbar, _| toolbar.artist_header = Some(artist_header));
+        toolbar.update(cx, |toolbar, cx| {
+            toolbar.follow_artist_header(artist_header, cx)
+        });
         subscriptions.push(cx.subscribe(
             &toolbar,
             |this, _, event: &ToolbarEvent, cx| match event {
@@ -842,7 +844,10 @@ impl Render for Workspace {
                     .when(!palette.y2k(), |body| body.bg(rgb(palette.surface)))
                     // A margin of one pixel leaves the sheet's edge showing.
                     .when(palette.y2k(), |body| body.mt(px(1.)).mx(px(1.)))
-                    .when(!overlay_toolbar, |body| body.child(self.toolbar.clone()))
+                    // New's toolbar is in the frame, never on the page.
+                    .when(!overlay_toolbar && !palette.new_look(), |body| {
+                        body.child(self.toolbar.clone())
+                    })
                     .child(
                         div()
                             .flex_1()
@@ -852,7 +857,7 @@ impl Render for Workspace {
                     )
                     // Y2K's page fades out above the player instead of being cut.
                     .when(palette.y2k(), |body| body.child(y2k::page_fade(palette)))
-                    .when(overlay_toolbar, |body| {
+                    .when(overlay_toolbar && !palette.new_look(), |body| {
                         body.child(
                             div()
                                 .absolute()
@@ -873,6 +878,30 @@ impl Render for Workspace {
                             row.child(self.lyrics.clone())
                         })
                 };
+                if palette.new_look() {
+                    // The frame holds the rail, the toolbar and the player;
+                    // the page and its panels share one rounded card.
+                    let card = div()
+                        .relative()
+                        .flex_1()
+                        .min_h_0()
+                        .mr(new_look::CARD_MARGIN)
+                        .flex()
+                        .overflow_hidden()
+                        .child(page);
+                    let column = div()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .child(self.toolbar.clone())
+                        .child(panels(card).child(new_look::card_corners(palette)));
+                    return root
+                        .child(row.child(self.sidebar.clone()).child(column))
+                        .children(strip)
+                        .child(self.player_bar.clone());
+                }
                 if !palette.y2k() {
                     return root
                         .child(panels(row.child(self.sidebar.clone()).child(page)))

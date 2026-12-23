@@ -228,6 +228,10 @@ impl MiniPlayer {
                                 // hairline, or its edge is all that shows.
                                 if palette.y2k() {
                                     y2k::well(bar.top(Rems(0.375)).h(Rems(0.5)), palette)
+                                } else if palette.new_look() {
+                                    bar.top(Rems(0.5))
+                                        .h(Rems(0.25))
+                                        .bg(new_look::track(palette))
                                 } else {
                                     bar.top(Rems(0.5))
                                         .h(Rems(0.25))
@@ -240,7 +244,7 @@ impl MiniPlayer {
                                     .h_full()
                                     .w(relative(fraction))
                                     .rounded_full()
-                                    .map(|fill| components::accent_fill(fill, palette)),
+                                    .map(|fill| components::slider_fill(fill, palette)),
                             ),
                     )
                     .child(

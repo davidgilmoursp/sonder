@@ -98,6 +98,8 @@ pub(super) fn palette_for(style: ThemeStyle, dark_mode: bool) -> CadencePalette 
         (ThemeStyle::Classic, false) => CadencePalette::LIGHT,
         (ThemeStyle::Y2k, true) => y2k::DARK,
         (ThemeStyle::Y2k, false) => y2k::LIGHT,
+        (ThemeStyle::New, true) => new_look::DARK,
+        (ThemeStyle::New, false) => new_look::LIGHT,
     }
 }
 
@@ -106,13 +108,13 @@ pub(super) fn palette_for(style: ThemeStyle, dark_mode: bool) -> CadencePalette 
 fn apply_dark_mode(dark_mode: bool, cx: &mut App) {
     let style = Appearance::style(cx);
     let mut palette = palette_for(style, dark_mode);
-    // Y2K has its own selection colour; the chosen one waits for Classic.
-    if style == ThemeStyle::Classic {
+    // Y2K has its own selection colour; the chosen one waits for the others.
+    if style == ThemeStyle::Y2k {
+        y2k::register_fonts(cx);
+    } else {
         palette.selection = services::AppServices::preferences(cx)
             .selection_color
             .fill(dark_mode);
-    } else {
-        y2k::register_fonts(cx);
     }
     cx.global_mut::<Appearance>().palette = palette;
     let mode = if dark_mode {

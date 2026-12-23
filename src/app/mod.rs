@@ -44,6 +44,7 @@ mod disk_cache;
 mod home;
 mod http;
 mod image_cache;
+mod new_look;
 mod playlist_buffer;
 #[cfg(target_os = "windows")]
 mod tray_host;
@@ -223,8 +224,24 @@ impl CadencePalette {
         self.style == ThemeStyle::Y2k
     }
 
-    /// `classic`, or in Y2K the colour of words and glyphs on a candy fill.
+    /// Whether the New look is on: a dark frame around a rounded page card.
+    fn new_look(self) -> bool {
+        self.style == ThemeStyle::New
+    }
+
+    /// `classic`, or in another look the colour of words and glyphs on its
+    /// primary fill.
     fn on_fill(self, classic: u32) -> u32 {
+        if self.style != ThemeStyle::Classic {
+            self.accent_glyph
+        } else {
+            classic
+        }
+    }
+
+    /// `classic`, or in Y2K the colour of words and glyphs on a candy fill,
+    /// for surfaces that only Y2K fills.
+    fn on_candy(self, classic: u32) -> u32 {
         if self.y2k() {
             self.accent_glyph
         } else {

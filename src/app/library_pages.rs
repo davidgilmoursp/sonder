@@ -491,7 +491,9 @@ impl LibraryTracksPage {
             return div()
                 .w_full()
                 .px_8()
-                .pt_3()
+                .map(|heading| {
+                    components::title_inset(heading, appearance::Appearance::palette(cx))
+                })
                 .child(self.heading(window, cx))
                 .into_any_element();
         }
@@ -571,7 +573,7 @@ impl Render for LibraryTracksPage {
         };
         if let Some(content) = content {
             return components::page(section.page_id())
-                .pt_3()
+                .map(|page| components::title_inset(page, palette))
                 .child(self.heading(window, cx))
                 .child(content)
                 .into_any_element();
@@ -645,7 +647,7 @@ impl Render for PlaylistsPage {
         };
 
         components::page("playlists-page")
-            .pt_3()
+            .map(|page| components::title_inset(page, palette))
             .child(
                 components::page_heading(palette, "Playlists", detail).child(
                     components::pill(palette, "playlists-create", "Create playlist", true)

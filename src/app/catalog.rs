@@ -1542,6 +1542,11 @@ impl ArtistPage {
                                     y2k::button(chip, palette, false)
                                         .rounded_full()
                                         .text_color(rgb(palette.text))
+                                } else if palette.new_look() {
+                                    new_look::button(chip, palette, false)
+                                        .rounded_full()
+                                        .px_3p5()
+                                        .text_color(rgb(palette.text_primary))
                                 } else {
                                     chip.hover(|style| {
                                         style
@@ -1604,7 +1609,7 @@ impl ArtistPage {
             div()
                 .w_full()
                 .px_8()
-                .pt(tokens::TOOLBAR_HEIGHT + Rems(1.))
+                .pt(components::toolbar_overlap(palette) + Rems(1.))
                 .pb_4()
                 .flex()
                 .flex_col()
@@ -2945,7 +2950,7 @@ impl Render for SearchPage {
                     .child(
                         div()
                             .p_8()
-                            .pt_3()
+                            .map(|page| components::title_inset(page, palette))
                             .pr(px(48.))
                             .w_full()
                             .child(components::page_heading(
@@ -3168,7 +3173,7 @@ impl PlaylistPage {
                 .relative()
                 .w_full()
                 .px_8()
-                .pt(DETAIL_HEADER_PADDING + tokens::TOOLBAR_HEIGHT)
+                .pt(DETAIL_HEADER_PADDING + components::toolbar_overlap(palette))
                 .children(wash)
                 .child(self.header(window, cx))
                 .into_any_element();
@@ -3267,7 +3272,7 @@ impl Render for PlaylistPage {
                 .relative()
                 .bg(rgb(palette.surface))
                 .text_color(rgb(palette.text))
-                .pt(DETAIL_HEADER_PADDING + tokens::TOOLBAR_HEIGHT)
+                .pt(DETAIL_HEADER_PADDING + components::toolbar_overlap(palette))
                 .children(wash)
                 .child(self.header(window, cx))
                 .child(
@@ -3368,7 +3373,7 @@ impl ArtistPage {
             .artist
             .as_ref()
             .and_then(|artist| artist.artwork_url.clone());
-        let overlay_inset = tokens::TOOLBAR_HEIGHT.to_pixels(window.rem_size());
+        let overlay_inset = components::toolbar_overlap(palette).to_pixels(window.rem_size());
 
         let backdrop = artwork_url.clone().map(|url| {
             let cache = self.image_cache.clone();
@@ -3401,7 +3406,23 @@ impl ArtistPage {
             .right_0()
             .h(backdrop_height)
             .overflow_hidden()
-            .children(backdrop.map(|image| div().absolute().inset_0().size_full().child(image)))
+            .children(backdrop.map(|image| {
+                let frame = div().absolute().inset_0().size_full();
+                // A small blurred picture fades out at its own edges. Classic
+                // hides that under the rail's line; New's card has none, so
+                // there the picture runs past the edges and is clipped.
+                if palette.new_look() {
+                    div()
+                        .absolute()
+                        .top(px(-12.))
+                        .left(px(-12.))
+                        .right(px(-12.))
+                        .bottom_0()
+                        .child(image)
+                } else {
+                    frame.child(image)
+                }
+            }))
             .child(div().absolute().inset_0().bg(gpui_kit::rgba(fade.tint)))
             .children(fade.layers.iter().map(|&(from, to, strength)| {
                 div().absolute().inset_0().bg(gpui_kit::linear_gradient(
@@ -3913,7 +3934,7 @@ impl AlbumPage {
                 .relative()
                 .w_full()
                 .px_8()
-                .pt(DETAIL_HEADER_PADDING + tokens::TOOLBAR_HEIGHT)
+                .pt(DETAIL_HEADER_PADDING + components::toolbar_overlap(palette))
                 .children(wash)
                 .child(self.header(window, cx))
                 .into_any_element();
@@ -4003,7 +4024,7 @@ impl Render for AlbumPage {
                 .relative()
                 .bg(rgb(palette.surface))
                 .text_color(rgb(palette.text))
-                .pt(DETAIL_HEADER_PADDING + tokens::TOOLBAR_HEIGHT)
+                .pt(DETAIL_HEADER_PADDING + components::toolbar_overlap(palette))
                 .children(wash)
                 .child(self.header(window, cx))
                 .child(content)

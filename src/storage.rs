@@ -27,6 +27,8 @@ pub enum ThemeStyle {
     #[default]
     Classic,
     Y2k,
+    /// A dark frame round a rounded page card, with soft gradient buttons.
+    New,
 }
 
 /// Spotify's three streaming bitrates. Very high is the default.
@@ -504,6 +506,7 @@ impl Store {
         };
         let theme_style = match self.preference("theme_style")?.as_deref() {
             Some("y2k") => ThemeStyle::Y2k,
+            Some("new") => ThemeStyle::New,
             _ => ThemeStyle::Classic,
         };
         let autoplay = self.preference("autoplay")?.as_deref() != Some("false");
@@ -810,6 +813,7 @@ impl Store {
         let value = match style {
             ThemeStyle::Classic => "classic",
             ThemeStyle::Y2k => "y2k",
+            ThemeStyle::New => "new",
         };
         self.set_preference("theme_style", value)
     }
@@ -1797,7 +1801,11 @@ mod tests {
         std::fs::create_dir_all(&directory).unwrap();
         let path = directory.join("settings.db");
         let _ = std::fs::remove_file(&path);
-        for style in [super::ThemeStyle::Y2k, super::ThemeStyle::Classic] {
+        for style in [
+            super::ThemeStyle::Y2k,
+            super::ThemeStyle::New,
+            super::ThemeStyle::Classic,
+        ] {
             Store::open(&path).unwrap().set_theme_style(style).unwrap();
             assert_eq!(
                 Store::open(&path)

@@ -181,7 +181,7 @@ pub(super) fn edge(palette: CadencePalette) -> Rgba {
     rgba(materials(palette).edge)
 }
 
-fn vertical(top: Rgba, bottom: Rgba) -> Fill {
+pub(super) fn vertical(top: Rgba, bottom: Rgba) -> Fill {
     linear_gradient(
         180.,
         linear_color_stop(top, 0.),
@@ -190,7 +190,7 @@ fn vertical(top: Rgba, bottom: Rgba) -> Fill {
     .into()
 }
 
-fn shadow(x: f32, y: f32, blur: f32, color: u32) -> BoxShadow {
+pub(super) fn shadow(x: f32, y: f32, blur: f32, color: u32) -> BoxShadow {
     BoxShadow::new(px(x), px(y), rgba(color).into()).blur_radius(px(blur))
 }
 
@@ -385,7 +385,7 @@ pub(super) const PANEL_INSET: Rems = Rems(0.625);
 const TAB_LEFT: f32 = 12.;
 const TAB_SHOULDER: f32 = 22.;
 /// Circle quadrants drawn as cubic curves.
-const KAPPA: f32 = 0.5523;
+pub(super) const KAPPA: f32 = 0.5523;
 
 /// The selected row's tab, in window coordinates. `presence` runs from 0
 /// (no tab) to 1 (all the way out to the row).
@@ -769,7 +769,7 @@ const SAMPLE_COVERS: [(u32, u32); 3] = [
     (0xFFE08A, 0xF5A623),
 ];
 
-fn sample_cover(index: usize, radius: f32) -> Div {
+pub(super) fn sample_cover(index: usize, radius: f32) -> Div {
     let (top, bottom) = SAMPLE_COVERS[index % SAMPLE_COVERS.len()];
     div()
         .rounded(Rems(radius))
@@ -777,12 +777,12 @@ fn sample_cover(index: usize, radius: f32) -> Div {
 }
 
 /// A stand-in for a line of words.
-fn bar(x: f32, y: f32, width: f32, height: f32, color: u32) -> Div {
+pub(super) fn bar(x: f32, y: f32, width: f32, height: f32, color: u32) -> Div {
     at(x, y, width, height).rounded_full().bg(rgb(color))
 }
 
 /// A box placed in an example, in the example's own rems.
-fn at(x: f32, y: f32, width: f32, height: f32) -> Div {
+pub(super) fn at(x: f32, y: f32, width: f32, height: f32) -> Div {
     div()
         .absolute()
         .left(Rems(x))
@@ -892,6 +892,8 @@ fn full_sample(palette: CadencePalette) -> Div {
         .bg(rgb(palette.canvas));
     if palette.y2k() {
         y2k_sample(frame, palette)
+    } else if palette.new_look() {
+        super::new_look::sample(frame, palette)
     } else {
         classic_sample(frame, palette)
     }

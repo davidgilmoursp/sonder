@@ -207,7 +207,7 @@ impl PlayerBar {
             .rounded_full()
             .line_height(window.text_style().line_height)
             .text_color(rgb(palette.text_primary))
-            .hover(|style| style.bg(rgb(palette.control)))
+            .hover(|style| style.bg(hover_wash(palette)))
             .active(|style| style.bg(rgb(palette.control_hover)))
             .focus_visible(|style| style.border_2().border_color(rgb(palette.focus_ring)))
             .when(self.lyrics_open, |button| button.bg(rgb(palette.selection)))
@@ -244,7 +244,7 @@ impl PlayerBar {
             .rounded_full()
             .line_height(window.text_style().line_height)
             .text_color(rgb(palette.text_primary))
-            .hover(|style| style.bg(rgb(palette.control)))
+            .hover(|style| style.bg(hover_wash(palette)))
             .active(|style| style.bg(rgb(palette.control_hover)))
             .focus_visible(|style| style.border_2().border_color(rgb(palette.focus_ring)))
             .when(self.queue_open, |button| button.bg(rgb(palette.selection)))
@@ -349,6 +349,8 @@ impl PlayerBar {
                     .inset_0()
                     .rounded_full(),
             )
+        } else if palette.new_look() {
+            track.bg(new_look::track(palette))
         } else {
             track.bg(rgb(palette.surface_raised))
         }
@@ -518,7 +520,7 @@ impl PlayerBar {
                             .h_full()
                             .w(width * volume)
                             .rounded_full()
-                            .map(|fill| components::accent_fill(fill, palette)),
+                            .map(|fill| components::slider_fill(fill, palette)),
                     )
                     .when(volume_dragging, |track| {
                         // A small label above the thumb while the
@@ -611,9 +613,16 @@ impl PlayerBar {
             .justify_between()
             .gap_6()
             .px_6()
-            .bg(rgb(palette.surface))
-            .border_t_1()
-            .border_color(rgb(palette.border))
+            .map(|bar| {
+                if palette.new_look() {
+                    // Part of the frame, with no line above it.
+                    bar.bg(rgb(palette.canvas))
+                } else {
+                    bar.bg(rgb(palette.surface))
+                        .border_t_1()
+                        .border_color(rgb(palette.border))
+                }
+            })
             .child(
                 div()
                     .w(if compact {
@@ -724,6 +733,16 @@ impl PlayerBar {
                     }),
             )
             .into_any_element()
+    }
+}
+
+/// Behind a flat glyph button under the pointer. New's is a see-through wash,
+/// which reads on its frame.
+fn hover_wash(palette: CadencePalette) -> gpui_kit::Rgba {
+    if palette.new_look() {
+        new_look::veil(palette)
+    } else {
+        rgb(palette.control)
     }
 }
 
@@ -863,7 +882,7 @@ impl PlayerMetadata {
                 .rounded_lg()
                 .line_height(window.text_style().line_height)
                 .when(busy, |button| button.opacity(0.6))
-                .hover(|style| style.bg(rgb(palette.control)))
+                .hover(|style| style.bg(hover_wash(palette)))
                 .active(|style| style.bg(rgb(palette.control_hover)))
                 .focus_visible(|style| style.border_2().border_color(rgb(palette.focus_ring)))
                 .child(if liked {
@@ -1474,7 +1493,7 @@ impl PlayerBar {
                                     .w(relative(fraction))
                                     .h_full()
                                     .rounded_full()
-                                    .map(|fill| components::accent_fill(fill, palette)),
+                                    .map(|fill| components::slider_fill(fill, palette)),
                             )
                         })
                         .when(thumb_visible, |track| {

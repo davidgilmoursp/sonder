@@ -1009,7 +1009,7 @@ impl Settings {
                     .when(tab == SettingsTab::Themes, |content| {
                         content.child(Self::themes_section(
                             palette,
-                            theme_sample_scale(window),
+                            theme_sample_scale(window, cx),
                             cx,
                         ))
                     })
@@ -1104,7 +1104,17 @@ impl Settings {
                                         })),
                                 ),
                             ))
-                            .child(
+                            .child(if palette.new_look() {
+                                // The stored choices are kept for the others.
+                                div()
+                                    .mt_5()
+                                    .pt_5()
+                                    .border_t_1()
+                                    .border_color(rgb(palette.border))
+                                    .text_size(tokens::BODY_TEXT)
+                                    .text_color(rgb(palette.text_muted))
+                                    .child("New has no striped rows.")
+                            } else {
                                 div()
                                     .mt_5()
                                     .pt_5()
@@ -1162,8 +1172,8 @@ impl Settings {
                                                         )),
                                                 ),
                                             )),
-                                    ),
-                            ),
+                                    )
+                            }),
                     )
                     .when(cfg!(target_os = "windows"), |content| {
                         content.child(
@@ -2301,6 +2311,15 @@ impl Settings {
                     ))
                     .child(Self::theme_card(
                         palette,
+                        "settings-theme-new",
+                        "New",
+                        "A quiet frame around your music",
+                        ThemeStyle::New,
+                        scale,
+                        cx,
+                    ))
+                    .child(Self::theme_card(
+                        palette,
                         "settings-theme-y2k",
                         "Y2K",
                         "Glossy, blue and a little shiny",
@@ -2326,6 +2345,9 @@ impl Settings {
         let card = components::filled_button(palette, id);
         let card = if palette.y2k() {
             y2k::button(card, palette, false)
+        } else if palette.new_look() {
+            card.bg(rgb(palette.card))
+                .hover(|style| style.bg(rgb(palette.card_hover)))
         } else {
             card.bg(rgb(palette.surface_raised))
                 .hover(|style| style.bg(rgb(palette.control_hover)))
@@ -2461,7 +2483,7 @@ fn wait_label(remaining: Duration) -> String {
 /// How much to shrink a theme's example so its card stays on the page in a
 /// narrow window or at a large zoom: the room left beside the sidebar and the
 /// tab list, against the example's own width.
-fn theme_sample_scale(window: &Window) -> f32 {
+fn theme_sample_scale(window: &Window, cx: &App) -> f32 {
     let sidebar = if is_compact_content_layout(window) {
         COMPACT_EXPANDED_SIDEBAR_WIDTH
     } else {
@@ -2469,7 +2491,10 @@ fn theme_sample_scale(window: &Window) -> f32 {
     };
     // The sheet's margins, the gap after the tabs, the page's padding and the
     // card's own.
-    let chrome = 1.25 + 1.5 + 4. + 1.75;
+    let mut chrome = 1.25 + 1.5 + 4. + 1.75;
+    if appearance::Appearance::palette(cx).new_look() {
+        chrome += new_look::CARD_MARGIN.0;
+    }
     let room = window.viewport_size().width / window.rem_size()
         - sidebar.0
         - tokens::SETTINGS_NAV_WIDTH.0

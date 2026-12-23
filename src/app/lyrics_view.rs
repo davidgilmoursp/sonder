@@ -893,6 +893,9 @@ impl Render for LyricsPane {
                             .mx(Rems(1.3125))
                             .mt_2()
                             .rounded_full()
+                    } else if palette.new_look() {
+                        // It sits in the frame, under the card.
+                        strip
                     } else {
                         strip
                             .bg(rgb(palette.lyrics_backdrop))
@@ -982,7 +985,7 @@ impl Render for LyricsPane {
                 .bottom_0()
                 // Y2K's page runs on into the sheet, with no step above the
                 // player.
-                .bg(rgb(if palette.y2k() && page {
+                .bg(rgb(if (palette.y2k() || palette.new_look()) && page {
                     palette.surface
                 } else {
                     palette.lyrics_backdrop

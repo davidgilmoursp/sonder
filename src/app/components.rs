@@ -92,11 +92,26 @@ pub(super) fn cover_wash(palette: CadencePalette, colour: u32, cx: &App) -> AnyE
     }
 }
 
+/// How much of the top of a page the toolbar floats over, on the pages that
+/// colour their top. New keeps the toolbar in its frame, so nothing does.
+pub(super) fn toolbar_overlap(palette: CadencePalette) -> Rems {
+    if palette.new_look() {
+        Rems(0.)
+    } else {
+        tokens::TOOLBAR_HEIGHT
+    }
+}
+
 /// A cover on a scrolling page runs under the toolbar. This covers the rows
 /// that scroll up there with the page's own colour, and is clear at rest so
 /// the cover's wash shows. `scrolled` is how far the page has moved.
 pub(super) fn toolbar_scrim(palette: CadencePalette, scrolled: Pixels, window: &Window) -> Div {
-    let amount = (f32::from(scrolled) / f32::from(window.rem_size() * 6.)).clamp(0., 1.);
+    // With the toolbar off the page there is nothing to cover.
+    let amount = if palette.new_look() {
+        0.
+    } else {
+        (f32::from(scrolled) / f32::from(window.rem_size() * 6.)).clamp(0., 1.)
+    };
     let bar = tokens::TOOLBAR_HEIGHT.to_pixels(window.rem_size());
     let page = rgb(palette.surface);
     let scrim = div().absolute().top_0().left_0().right_0().h(bar + px(32.));
@@ -209,11 +224,19 @@ pub(super) fn text_field_frame(
         .when(palette.y2k(), |frame| {
             y2k::well(frame, palette).rounded_full()
         })
-        .when(focused, |frame| {
-            frame
-                .border_color(rgb(palette.focus_ring))
-                .shadow(inset_focus_ring(palette))
-        })
+        .when(palette.new_look(), |frame| new_look::field(frame, palette))
+        .when(focused, |frame| ring_field(frame, palette))
+}
+
+/// How a text field shows that the cursor is in it.
+fn ring_field(frame: Div, palette: CadencePalette) -> Div {
+    if palette.new_look() {
+        new_look::field_focus(frame, palette)
+    } else {
+        frame
+            .border_color(rgb(palette.focus_ring))
+            .shadow(inset_focus_ring(palette))
+    }
 }
 
 /// A button that sits flush with the content around it: its padding makes
@@ -331,6 +354,8 @@ pub(super) fn pill(
     let surface = pill_surface(palette, filled_button(palette, id), primary);
     let button = if palette.y2k() {
         y2k::button(surface, palette, primary)
+    } else if palette.new_look() {
+        new_look::button(surface, palette, primary)
     } else {
         surface.hover(move |style| style.bg(hover_background))
     };
@@ -355,6 +380,8 @@ pub(super) fn icon_pill(
         .pl_3();
     let button = if palette.y2k() {
         y2k::button(surface, palette, primary)
+    } else if palette.new_look() {
+        new_look::button(surface, palette, primary)
     } else {
         surface.hover(move |style| style.bg(hover_background))
     };
@@ -374,6 +401,9 @@ pub(super) fn pending_pill(
     let surface = pill_surface(palette, frame, true);
     surface
         .when(palette.y2k(), |surface| y2k::candy(surface, palette))
+        .when(palette.new_look(), |surface| {
+            new_look::primary(surface, palette)
+        })
         .child(label.into())
 }
 
@@ -412,7 +442,13 @@ pub(super) fn icon_button_sized(
         .flex_none()
         .rounded_full()
         .text_color(rgb(palette.text_primary))
-        .hover(|style| style.bg(rgb(palette.control)))
+        .hover(|style| {
+            style.bg(if palette.new_look() {
+                new_look::veil(palette)
+            } else {
+                rgb(palette.control)
+            })
+        })
         .child(icon(glyph, size, palette.text_primary))
 }
 
@@ -464,6 +500,8 @@ pub(super) fn accent_surface<E: Styled + gpui_kit::StatefulInteractiveElement>(
 ) -> E {
     if palette.y2k() {
         y2k::button(element, palette, true)
+    } else if palette.new_look() {
+        new_look::button(element, palette, true)
     } else {
         element.bg(rgb(palette.accent)).hover(hover)
     }
@@ -474,8 +512,19 @@ pub(super) fn accent_surface<E: Styled + gpui_kit::StatefulInteractiveElement>(
 pub(super) fn accent_fill<E: Styled>(element: E, palette: CadencePalette) -> E {
     if palette.y2k() {
         y2k::candy(element, palette)
+    } else if palette.new_look() {
+        new_look::primary(element, palette)
     } else {
         element.bg(rgb(palette.accent))
+    }
+}
+
+/// The filled part of a slider or progress line.
+pub(super) fn slider_fill<E: Styled>(element: E, palette: CadencePalette) -> E {
+    if palette.new_look() {
+        new_look::slider_fill(element, palette)
+    } else {
+        accent_fill(element, palette)
     }
 }
 
@@ -501,6 +550,8 @@ pub(super) fn card_material<E: Styled>(element: E, palette: CadencePalette) -> E
 pub(super) fn dialog_material<E: Styled>(element: E, palette: CadencePalette) -> E {
     if palette.y2k() {
         y2k::pop(element, palette)
+    } else if palette.new_look() {
+        new_look::menu(element, palette)
     } else {
         element
     }
@@ -510,6 +561,8 @@ pub(super) fn dialog_material<E: Styled>(element: E, palette: CadencePalette) ->
 pub(super) fn well_material<E: Styled>(element: E, palette: CadencePalette) -> E {
     if palette.y2k() {
         y2k::well(element, palette)
+    } else if palette.new_look() {
+        new_look::field(element, palette)
     } else {
         element
     }
@@ -542,6 +595,8 @@ pub(super) fn more_button(
         }));
     let circle = if palette.y2k() {
         y2k::button(circle, palette, false)
+    } else if palette.new_look() {
+        new_look::button(circle, palette, false)
     } else {
         circle.hover(|style| style.bg(rgb(palette.control_hover)))
     };
@@ -659,6 +714,15 @@ pub(super) fn settings_button(
         .text_color(rgb(palette.text_primary));
     let button = if palette.y2k() {
         y2k::button(button.rounded_full(), palette, false)
+    } else if palette.new_look() {
+        // The material draws its own line, so the outline goes clear.
+        new_look::button(
+            button
+                .rounded_full()
+                .border_color(gpui_kit::transparent_black()),
+            palette,
+            false,
+        )
     } else {
         button.hover(|style| style.bg(rgb(palette.control_hover)))
     };
@@ -682,6 +746,15 @@ pub(super) fn outlined_icon_button(
         .bg(rgb(palette.surface));
     let button = if palette.y2k() {
         y2k::button(button.rounded_full(), palette, false)
+    } else if palette.new_look() {
+        // The material draws its own line, so the outline goes clear.
+        new_look::button(
+            button
+                .rounded_full()
+                .border_color(gpui_kit::transparent_black()),
+            palette,
+            false,
+        )
     } else {
         button.hover(|style| style.bg(rgb(palette.control_hover)))
     };
@@ -700,6 +773,13 @@ fn glass_frame(frame: Div, palette: CadencePalette, menu: bool) -> Div {
             y2k::pop(frame, palette).rounded_2xl()
         } else {
             y2k::well(frame, palette).rounded_full()
+        };
+    }
+    if palette.new_look() {
+        return if menu {
+            new_look::menu(frame, palette)
+        } else {
+            new_look::field(frame, palette)
         };
     }
     let light = !palette.dark;
@@ -732,11 +812,7 @@ pub(super) fn glass_search_frame(
 ) -> Div {
     glass_frame(div().flex().items_center().px_3p5(), palette, false).when(
         input.read(cx).focus_handle(cx).is_focused(window),
-        |frame| {
-            frame
-                .border_color(rgb(palette.focus_ring))
-                .shadow(inset_focus_ring(palette))
-        },
+        |frame| ring_field(frame, palette),
     )
 }
 
@@ -1143,6 +1219,16 @@ pub(super) fn page_heading(
         )
 }
 
+/// The room above a page's title. In New the title sits under the card's top
+/// edge rather than under the toolbar, so it needs more.
+pub(super) fn title_inset<E: Styled>(page: E, palette: CadencePalette) -> E {
+    if palette.new_look() {
+        page.pt_6()
+    } else {
+        page.pt_3()
+    }
+}
+
 /// The frame every page's contents sit in.
 pub(super) fn page(id: impl Into<ElementId>) -> Stateful<Div> {
     div().id(id).size_full().min_h_0().flex().flex_col().p_8()
@@ -1166,6 +1252,8 @@ pub(super) fn solid_menu_surface(palette: CadencePalette) -> Div {
         .map(|menu| {
             if palette.y2k() {
                 y2k::pop(menu, palette).rounded(tokens::PANEL_RADIUS)
+            } else if palette.new_look() {
+                new_look::menu(menu, palette)
             } else {
                 menu
             }
@@ -1362,6 +1450,13 @@ pub(super) fn row_stripe(palette: CadencePalette) -> gpui_kit::Rgba {
 /// wash of light on a dark page, or of shade on a light one, so the colour of
 /// the page and a cover's wash show through instead of a flat grey patch.
 pub(super) fn row_glass(palette: CadencePalette, selected: bool) -> gpui_kit::Rgba {
+    if palette.new_look() {
+        return if selected {
+            new_look::veil_strong(palette)
+        } else {
+            new_look::veil(palette)
+        };
+    }
     let surface = palette.surface;
     let dark = ((surface >> 16) & 0xff) + ((surface >> 8) & 0xff) + (surface & 0xff) < 384;
     match (dark, selected) {

@@ -132,6 +132,16 @@ fn highlighted(text: &str, query: &str, palette: CadencePalette) -> gpui_kit::An
         .into_any_element()
 }
 
+/// A dropdown row under the pointer, or `chosen` with the arrow keys.
+fn row_fill(palette: CadencePalette, chosen: bool) -> gpui_kit::Rgba {
+    match (palette.new_look(), chosen) {
+        (true, true) => new_look::veil_strong(palette),
+        (true, false) => new_look::veil(palette),
+        (false, true) => rgb(palette.control_hover),
+        (false, false) => rgb(palette.surface_hover),
+    }
+}
+
 /// The bar above the page: search on the left, account on the right.
 pub(super) struct Toolbar {
     search_input: Entity<InputState>,
@@ -150,6 +160,8 @@ pub(super) struct Toolbar {
     search_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     library: Entity<library::Library>,
     pub(super) artist_header: Option<Entity<artist_header::ArtistHeader>>,
+    /// The docked progress New's toolbar last drew.
+    docked: f32,
     menu_open: bool,
     /// When a press outside the menu last closed it. The avatar's own click
     /// lands just after, and must not open the menu again.
@@ -210,6 +222,7 @@ impl Toolbar {
             suggestions: Vec::new(),
             suggestion_query: String::new(),
             suggestion_selection: None,
+            docked: 0.,
             search_row: false,
             live: Vec::new(),
             live_task: None,
@@ -489,8 +502,8 @@ impl Toolbar {
             .gap(px(12.))
             .rounded(px(9.))
             .justify_start()
-            .when(selected, |row| row.bg(rgb(palette.control_hover)))
-            .hover(|style| style.bg(rgb(palette.surface_hover)))
+            .when(selected, |row| row.bg(row_fill(palette, true)))
+            .hover(|style| style.bg(row_fill(palette, false)))
             .child(art)
             .child(
                 div()
@@ -803,8 +816,8 @@ impl Toolbar {
                     .gap(px(10.))
                     .rounded(px(9.))
                     .justify_start()
-                    .when(selected, |row| row.bg(rgb(palette.control_hover)))
-                    .hover(|style| style.bg(rgb(palette.surface_hover)))
+                    .when(selected, |row| row.bg(row_fill(palette, true)))
+                    .hover(|style| style.bg(row_fill(palette, false)))
                     .child(components::icon(
                         CadenceIcon::Search,
                         tokens::CONTROL_ICON,
@@ -828,6 +841,7 @@ impl Toolbar {
                             .bg(gpui_kit::rgba(0xFFFFFF14))
                             .text_color(rgb(palette.text))
                             .text_size(tokens::CAPTION_TEXT)
+                            .when(palette.new_look(), |hint| new_look::key_hint(hint, palette))
                             .child("↵"),
                     )
                     .on_click(cx.listener(|this, _, _, cx| this.submit_search_from_field(cx))),
@@ -908,6 +922,7 @@ impl Toolbar {
             .w(width)
             .min_w_0()
             .h_10()
+            .when(palette.new_look(), |field| field.h(new_look::SEARCH_HEIGHT))
             .justify_start()
             .gap_2p5()
             .text_sm()
@@ -937,6 +952,7 @@ impl Toolbar {
                     .bg(gpui_kit::rgba(0xFFFFFF14))
                     .text_color(rgb(palette.text))
                     .text_size(tokens::CAPTION_TEXT)
+                    .when(palette.new_look(), |hint| new_look::key_hint(hint, palette))
                     .child(if cfg!(target_os = "macos") {
                         "⌘ K"
                     } else {
@@ -957,6 +973,61 @@ impl Toolbar {
             .when(self.suggestions_open(), |field| {
                 field.child(deferred(self.suggestion_menu(palette, width, cx)))
             })
+    }
+
+    /// New's back arrow. With somewhere to go it is a round button; with
+    /// nowhere, only the button's outline, which takes no click or focus.
+    fn back_slot(&self, palette: CadencePalette, cx: &mut Context<Self>) -> AnyElement {
+        match self.back_target {
+            Some(origin) => new_look::button(
+                components::filled_button(palette, "detail-back")
+                    .size_10()
+                    .flex_none()
+                    .rounded_full(),
+                palette,
+                false,
+            )
+            .child(components::icon(
+                CadenceIcon::ChevronLeft,
+                tokens::CONTROL_ICON,
+                palette.text_primary,
+            ))
+            .test_support()
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.emit(ToolbarEvent::Navigate(origin));
+            }))
+            .into_any_element(),
+            None => new_look::idle_back(palette)
+                .id("detail-back")
+                .test_support()
+                .role(gpui_kit::Role::Button)
+                // GPUI has no disabled state to report, so the name says it.
+                .aria_label("Back, unavailable")
+                .into_any_element(),
+        }
+    }
+
+    /// Keeps the docked artist name in step with the page's scroll in New,
+    /// where the toolbar draws it. The header stays the one source of progress.
+    pub(super) fn follow_artist_header(
+        &mut self,
+        header: Entity<artist_header::ArtistHeader>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.observe(&header, |this: &mut Toolbar, header, cx| {
+            if !appearance::Appearance::palette(cx).new_look() {
+                return;
+            }
+            // Scrolling notifies the header every frame; only a change in the
+            // dock itself repaints the toolbar.
+            let docked = header.read(cx).docked();
+            if this.docked != docked {
+                this.docked = docked;
+                cx.notify();
+            }
+        })
+        .detach();
+        self.artist_header = Some(header);
     }
 
     /// The line under the account name: the newest failure if there is one,
@@ -1135,37 +1206,53 @@ impl Render for Toolbar {
             .items_center()
             .justify_between()
             .gap_4()
-            .px_7()
+            .map(|bar| {
+                if palette.new_look() {
+                    // Flush with the card's left edge.
+                    bar.pr_7()
+                } else {
+                    bar.px_7()
+                }
+            })
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_2p5()
+                    .when(palette.new_look(), |group| group.gap_3())
                     .when(self.route == Route::Artist, |group| {
                         group.flex_1().min_w_0()
                     })
-                    .when_some(self.back_target, |group, origin| {
-                        group.child(
-                            components::icon_button(
-                                palette,
-                                "detail-back",
-                                CadenceIcon::ChevronLeft,
-                            )
-                            .map(|back| {
-                                if palette.y2k() {
-                                    y2k::pearl(back, palette)
-                                } else {
-                                    back
-                                }
-                            })
-                            .test_support()
-                            .on_click(cx.listener(
-                                move |_, _, _, cx| {
-                                    cx.emit(ToolbarEvent::Navigate(origin));
-                                },
-                            )),
-                        )
+                    // New keeps the arrow's place on every page, so the search
+                    // bar never moves.
+                    .when(palette.new_look(), |group| {
+                        group.child(self.back_slot(palette, cx))
                     })
+                    .when_some(
+                        self.back_target.filter(|_| !palette.new_look()),
+                        |group, origin| {
+                            group.child(
+                                components::icon_button(
+                                    palette,
+                                    "detail-back",
+                                    CadenceIcon::ChevronLeft,
+                                )
+                                .map(|back| {
+                                    if palette.y2k() {
+                                        y2k::pearl(back, palette)
+                                    } else {
+                                        back
+                                    }
+                                })
+                                .test_support()
+                                .on_click(cx.listener(
+                                    move |_, _, _, cx| {
+                                        cx.emit(ToolbarEvent::Navigate(origin));
+                                    },
+                                )),
+                            )
+                        },
+                    )
                     .when_some(page_title, |group, title| {
                         group.child(
                             div()
@@ -1188,41 +1275,62 @@ impl Render for Toolbar {
                     .when(self.route == Route::Artist, |anchor| {
                         anchor.ml(artist_dock_width + Rems(3.25)).flex_none()
                     })
-                    .when(self.route == Route::Artist, |anchor| {
-                        anchor.child(
-                            div()
-                                .absolute()
-                                .right(Rems(3.25))
-                                .top(Rems(0.25))
-                                .w(artist_dock_width)
-                                .h(Rems(2.))
-                                .child(
-                                    gpui_kit::canvas(
-                                        {
-                                            let header = self.artist_header.clone();
-                                            move |bounds, _, cx| {
-                                                if let Some(header) = &header
-                                                    && header.read(cx).target_bounds != Some(bounds)
-                                                {
-                                                    let header = header.clone();
-                                                    cx.defer(move |cx| {
-                                                        header.update(cx, |header, cx| {
-                                                            if header.target_bounds != Some(bounds)
-                                                            {
-                                                                header.target_bounds = Some(bounds);
-                                                                cx.notify();
-                                                            }
+                    // New's page stops under the toolbar, so the toolbar draws
+                    // the artist's docked name itself.
+                    .when_some(
+                        self.artist_header
+                            .as_ref()
+                            .filter(|_| self.route == Route::Artist && palette.new_look()),
+                        |anchor, header| {
+                            anchor.children(header.read(cx).frame_dock(
+                                palette,
+                                artist_dock_width,
+                                window,
+                                cx,
+                            ))
+                        },
+                    )
+                    .when(
+                        self.route == Route::Artist && !palette.new_look(),
+                        |anchor| {
+                            anchor.child(
+                                div()
+                                    .absolute()
+                                    .right(Rems(3.25))
+                                    .top(Rems(0.25))
+                                    .w(artist_dock_width)
+                                    .h(Rems(2.))
+                                    .child(
+                                        gpui_kit::canvas(
+                                            {
+                                                let header = self.artist_header.clone();
+                                                move |bounds, _, cx| {
+                                                    if let Some(header) = &header
+                                                        && header.read(cx).target_bounds
+                                                            != Some(bounds)
+                                                    {
+                                                        let header = header.clone();
+                                                        cx.defer(move |cx| {
+                                                            header.update(cx, |header, cx| {
+                                                                if header.target_bounds
+                                                                    != Some(bounds)
+                                                                {
+                                                                    header.target_bounds =
+                                                                        Some(bounds);
+                                                                    cx.notify();
+                                                                }
+                                                            });
                                                         });
-                                                    });
+                                                    }
                                                 }
-                                            }
-                                        },
-                                        |_, _, _, _| {},
-                                    )
-                                    .size_full(),
-                                ),
-                        )
-                    })
+                                            },
+                                            |_, _, _, _| {},
+                                        )
+                                        .size_full(),
+                                    ),
+                            )
+                        },
+                    )
                     .child(
                         components::filled_button(palette, "account")
                             .hover(|style| style.opacity(0.9))
@@ -1244,6 +1352,12 @@ impl Render for Toolbar {
                                 ])
                             })
                             .child(match profile_artwork {
+                                None if palette.new_look() => new_look::avatar(
+                                    palette,
+                                    components::initials(&profile_name),
+                                    tokens::AVATAR_SIZE,
+                                )
+                                .into_any_element(),
                                 None if palette.y2k() => y2k::avatar(
                                     palette,
                                     components::initials(&profile_name),

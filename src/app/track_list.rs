@@ -10,6 +10,17 @@ use page::PageEvent;
 /// dismisses it. Dismissal that no click drives -- a keyboard route change, a
 /// scroll outside the table -- is the workspace's to trigger, via
 /// `close_menu`, because the menu outlives the page going off screen.
+/// Whether this list's odd rows may be tinted. New never stripes; the stored
+/// choices wait for the other looks.
+fn stripes_allowed(
+    palette: CadencePalette,
+    striped_rows: bool,
+    striped_lists: bool,
+    plain_rows: bool,
+) -> bool {
+    !palette.new_look() && striped_rows && (!plain_rows || striped_lists)
+}
+
 pub(super) struct TrackList {
     /// Set by `show`, which always runs before the list is first painted.
     id: Option<ElementId>,
@@ -375,7 +386,12 @@ impl TrackList {
         let lyrics = self.lyric_matches.contains(&plays_key);
         let striped = !self.queue_mode && index % 2 == 1 && {
             let preferences = services::AppServices::preferences(cx);
-            preferences.striped_rows && (!self.plain_rows || preferences.striped_lists)
+            stripes_allowed(
+                palette,
+                preferences.striped_rows,
+                preferences.striped_lists,
+                self.plain_rows,
+            )
         };
         track_row::TrackRow::new(index, track, palette, self.image_cache.clone())
             .compact(compact)
@@ -1335,5 +1351,20 @@ impl Render for PlaylistList {
                 .mr(px(16.)),
             )
             .child(components::scrollbar(&self.scroll))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{app::appearance::palette_for, storage::ThemeStyle};
+
+    #[test]
+    fn new_never_stripes_rows() {
+        let new = palette_for(ThemeStyle::New, true);
+        let classic = palette_for(ThemeStyle::Classic, true);
+        assert!(stripes_allowed(classic, true, true, true));
+        assert!(!stripes_allowed(new, true, true, true));
+        assert!(!stripes_allowed(new, true, false, false));
     }
 }

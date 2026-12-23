@@ -458,7 +458,7 @@ impl LinkPopover {
                                         .h_full()
                                         .w(relative(fraction.clamp(0.02, 1.)))
                                         .rounded_full()
-                                        .map(|fill| components::accent_fill(fill, palette)),
+                                        .map(|fill| components::slider_fill(fill, palette)),
                                 ),
                         )
                     }),
