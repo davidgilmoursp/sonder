@@ -41,6 +41,16 @@ const MONTHS: &[Month] = &[
         name: "December 2026",
         days: &[
             Day {
+                date: "Dec 23, 2026",
+                releases: &[Release {
+                    version: "0.8.113",
+                    notes: &[Note(
+                        New,
+                        "A New theme in Settings, Themes: a black frame around a rounded page, soft gradient buttons and a search bar that stays put. It is off until you turn it on.",
+                    )],
+                }],
+            },
+            Day {
                 date: "Dec 22, 2026",
                 releases: &[Release {
                     version: "0.8.112",
