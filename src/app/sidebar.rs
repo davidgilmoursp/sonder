@@ -900,20 +900,22 @@ impl Sidebar {
                 row.child(
                     div()
                         .map(|badge| {
-                            // Y2K's wider cut leaves the narrow sidebar no
-                            // room for the badge in the row's flow, so there
-                            // it sits against the row's end instead.
-                            if palette.y2k() && self.compact_layout {
+                            // The narrow sidebar has no room for the badge in
+                            // the row's flow, where it is cut off, so in these
+                            // looks it sits against the row's end instead.
+                            if (palette.y2k() || palette.new_look()) && self.compact_layout {
                                 badge.absolute().right(Rems(0.25))
                             } else {
                                 badge.ml_auto()
                             }
                         })
-                        .px(if palette.y2k() {
-                            Rems(0.375)
-                        } else {
-                            Rems(0.5)
-                        })
+                        .px(
+                            if palette.y2k() || (palette.new_look() && self.compact_layout) {
+                                Rems(0.375)
+                            } else {
+                                Rems(0.5)
+                            },
+                        )
                         .py_0p5()
                         .rounded_full()
                         .map(|fill| {
