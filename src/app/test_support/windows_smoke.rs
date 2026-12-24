@@ -107,6 +107,59 @@ fn click(hwnd: HWND, code: u32, at: POINT) {
     }
 }
 
+/// Right-clicks a screen point with real input, as a mouse sends it (posted
+/// messages skip what Windows does between the button going down and coming up),
+/// and says whether a menu opened. A menu is a modal loop, so another thread
+/// looks for it and closes it.
+async fn right_click_opens_menu(cx: &AsyncApp, hwnd: HWND, at: POINT) -> (bool, String) {
+    let under = ask(hwnd, at);
+    let thread = unsafe { GetCurrentThreadId() };
+    let owner = hwnd as usize;
+    let watcher = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(700));
+        let mut info = GUITHREADINFO {
+            cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+            ..Default::default()
+        };
+        let asked = unsafe { GetGUIThreadInfo(thread, &mut info) } != 0;
+        unsafe { PostMessageW(owner as HWND, WM_CANCELMODE, 0, 0) };
+        if asked { info.flags } else { 0 }
+    });
+    let button = |flags| INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dx: 0,
+                dy: 0,
+                mouseData: 0,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    };
+    let right_click = [button(MOUSEEVENTF_RIGHTDOWN), button(MOUSEEVENTF_RIGHTUP)];
+    let sent = unsafe {
+        SetForegroundWindow(hwnd);
+        SetCursorPos(at.x, at.y);
+        SendInput(2, right_click.as_ptr(), std::mem::size_of::<INPUT>() as i32)
+    };
+    cx.background_executor()
+        .timer(Duration::from_millis(1800))
+        .await;
+    let flags = watcher.join().unwrap_or(0);
+    let foreground = unsafe { GetForegroundWindow() } == hwnd;
+    (
+        flags & (GUI_INMENUMODE | GUI_SYSTEMMENUMODE | GUI_POPUPMENUMODE) != 0,
+        format!(
+            "{} at {},{}, inputs sent {sent}, thread flags {flags:#x}, window in front {foreground}",
+            hit_name(under),
+            at.x,
+            at.y
+        ),
+    )
+}
+
 /// Saves what is on screen where the window is.
 fn screenshot(hwnd: HWND, path: &Path) -> bool {
     let rect = window_rect(hwnd);
@@ -424,50 +477,11 @@ async fn script(target: Target, cx: &mut AsyncApp) {
         );
     }
 
-    // Right-click: the system menu is a modal loop, so another thread looks
-    // for it and closes it.
-    let thread = unsafe { GetCurrentThreadId() };
-    let owner = hwnd as usize;
-    let watcher = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(700));
-        let mut info = GUITHREADINFO {
-            cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
-            ..Default::default()
-        };
-        let asked = unsafe { GetGUIThreadInfo(thread, &mut info) } != 0;
-        unsafe { PostMessageW(owner as HWND, WM_CANCELMODE, 0, 0) };
-        asked && info.flags & (GUI_INMENUMODE | GUI_SYSTEMMENUMODE) != 0
-    });
-    // Real input, as a mouse sends it: posted messages skip what Windows does
-    // between the button going down and coming up.
-    let button = |flags| INPUT {
-        r#type: INPUT_MOUSE,
-        Anonymous: INPUT_0 {
-            mi: MOUSEINPUT {
-                dx: 0,
-                dy: 0,
-                mouseData: 0,
-                dwFlags: flags,
-                time: 0,
-                dwExtraInfo: 0,
-            },
-        },
-    };
-    let right_click = [button(MOUSEEVENTF_RIGHTDOWN), button(MOUSEEVENTF_RIGHTUP)];
-    let sent = unsafe {
-        SetForegroundWindow(hwnd);
-        SetCursorPos(caption.x, caption.y);
-        SendInput(2, right_click.as_ptr(), std::mem::size_of::<INPUT>() as i32)
-    };
-    cx.background_executor()
-        .timer(Duration::from_millis(1800))
-        .await;
-    let menu = watcher.join().unwrap_or(false);
-    let foreground = unsafe { GetForegroundWindow() } == hwnd;
+    let (menu, detail) = right_click_opens_menu(cx, hwnd, caption).await;
     check(
         "right-click on the empty top row opens the window's menu",
         menu,
-        format!("inputs sent {sent}, window in front {foreground}"),
+        detail,
     );
 
     // Switching the theme shows and hides the system's bar in place.
@@ -500,6 +514,17 @@ async fn script(target: Target, cx: &mut AsyncApp) {
         format!("{drawn} of {}", client.bottom - client.top),
     );
     target.shot("classic-window");
+    // The system's own bar, for comparison: its menu is Windows' doing.
+    let title = POINT {
+        x: (window.left + window.right) / 2,
+        y: client.top - caption_height / 2,
+    };
+    let (menu, detail) = right_click_opens_menu(cx, hwnd, title).await;
+    check(
+        "right-click on Classic's title bar opens the window's menu",
+        menu,
+        detail,
+    );
 
     target.set_style(cx, ThemeStyle::New);
     Target::wait(cx).await;

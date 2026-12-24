@@ -3375,7 +3375,6 @@ fn album_skeleton_card(palette: CadencePalette) -> Div {
         .child(bar(Rems(3.), Rems(0.75)))
 }
 
-/// A full row of placeholders for the releases still to come.
 fn popular_heading(palette: CadencePalette) -> impl IntoElement {
     div()
         .id("artist-popular-heading")
@@ -3387,6 +3386,7 @@ fn popular_heading(palette: CadencePalette) -> impl IntoElement {
         .child("Popular")
 }
 
+/// A full row of placeholders for the releases still to come.
 fn album_skeleton_row(palette: CadencePalette, columns: usize) -> impl IntoElement {
     let mut row = div().w_full().flex().items_start().gap_2();
     for _ in 0..columns.max(1) {

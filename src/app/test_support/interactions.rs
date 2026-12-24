@@ -8879,6 +8879,28 @@ fn only_new_with_its_own_title_bar_draws_window_controls() {
         assert!(window.find("search-field").bounds().right() < account.left());
         assert!(window.find("window-drag").visible());
     });
+    // Windows acts on a press on the empty row (moving, maximising, the window's
+    // menu) only if the app leaves it alone.
+    fixture.update(|window, cx| {
+        let search = window.find("search-field").bounds();
+        let position = gpui_kit::point(search.center().x, search.top() - px(3.));
+        for button in [gpui_kit::MouseButton::Left, gpui_kit::MouseButton::Right] {
+            let down = gpui_kit::PlatformInput::MouseDown(gpui_kit::MouseDownEvent {
+                button,
+                position,
+                click_count: 1,
+                ..Default::default()
+            });
+            let up = gpui_kit::PlatformInput::MouseUp(gpui_kit::MouseUpEvent {
+                button,
+                position,
+                click_count: 1,
+                ..Default::default()
+            });
+            assert!(window.dispatch_event(down, cx).propagate, "{button:?} down");
+            assert!(window.dispatch_event(up, cx).propagate, "{button:?} up");
+        }
+    });
     open_new_artist(&mut fixture, "narrow", 10, None);
     wheel(&mut fixture, -900.);
     fixture.update(|window, _| {

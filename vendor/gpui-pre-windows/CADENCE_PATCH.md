@@ -19,4 +19,9 @@ Three source changes (the first two ported unchanged in behaviour from 0.3.7):
    The app registers the same name in `src/app/title_bar.rs`; change both
    together. Upstream fixes the choice at window creation.
 
+   While the bar is hidden, `DefWindowProc` shows no window menu for a
+   right-click on the app's own `HTCAPTION` area, so `events.rs` takes both
+   halves of that click and shows the system menu itself (`show_system_menu`).
+   With the system bar showing, nothing changes.
+
 Keep all three when updating GPUI until upstream carries them.

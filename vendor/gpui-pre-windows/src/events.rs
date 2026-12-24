@@ -1130,8 +1130,66 @@ impl WindowsWindowInner {
                 _ => return None,
             };
             Some(0)
+        } else if self.is_own_caption_right_click(button, wparam) {
+            // Kept from `DefWindowProc`, so the release comes back as a
+            // non-client one.
+            Some(0)
         } else {
             None
+        }
+    }
+
+    /// Whether this is the right button on an app's own top row. With the system
+    /// title bar hidden, `DefWindowProc` shows no window menu there.
+    fn is_own_caption_right_click(&self, button: MouseButton, wparam: WPARAM) -> bool {
+        button == MouseButton::Right
+            && wparam.0 as u32 == HTCAPTION
+            && self.hide_title_bar.get()
+            && !self.state.is_fullscreen()
+    }
+
+    /// Shows the window's system menu at a screen point, as a system title bar
+    /// does. The menu runs its own message loop, from which this window is
+    /// called again: hold no borrow and no taken callback around it.
+    fn show_system_menu(&self, handle: HWND, lparam: LPARAM) {
+        let menu = unsafe { GetSystemMenu(handle, false) };
+        if menu.is_invalid() {
+            return;
+        }
+        let normal = !self.state.is_maximized();
+        for (item, enabled) in [
+            (SC_RESTORE, !normal),
+            (SC_MOVE, normal),
+            (SC_SIZE, normal && self.is_resizable),
+            (SC_MINIMIZE, self.is_minimizable),
+            (SC_MAXIMIZE, normal && self.is_resizable),
+            (SC_CLOSE, true),
+        ] {
+            let state = if enabled { MF_ENABLED } else { MF_GRAYED };
+            let _ = unsafe { EnableMenuItem(menu, item, MF_BYCOMMAND | state) };
+        }
+        unsafe { SetMenuDefaultItem(menu, SC_CLOSE, 0).log_err() };
+        let command = unsafe {
+            TrackPopupMenu(
+                menu,
+                TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                lparam.signed_loword().into(),
+                lparam.signed_hiword().into(),
+                None,
+                handle,
+                None,
+            )
+        };
+        if command.0 != 0 {
+            unsafe {
+                PostMessageW(
+                    Some(handle),
+                    WM_SYSCOMMAND,
+                    WPARAM(command.0 as usize),
+                    lparam,
+                )
+                .log_err()
+            };
         }
     }
 
@@ -1163,6 +1221,11 @@ impl WindowsWindowInner {
                 return Some(0);
             }
         } else {
+        }
+
+        if self.is_own_caption_right_click(button, wparam) {
+            self.show_system_menu(handle, lparam);
+            return Some(0);
         }
 
         let last_pressed = self.state.nc_button_pressed.take();
