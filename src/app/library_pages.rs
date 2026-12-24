@@ -502,11 +502,11 @@ impl LibraryTracksPage {
                 .w_full()
                 .pl(pad)
                 .pr(pad + px(16.))
-                .child(self.tracks.read(cx).column_titles(palette, window))
+                .child(self.tracks.read(cx).column_titles(palette, window, cx))
                 .into_any_element();
         }
         if index < track_list::ROWS_BEFORE + songs {
-            let compact = self.tracks.read(cx).is_compact(window);
+            let compact = self.tracks.read(cx).is_compact(window, cx);
             let row = self.tracks.update(cx, |list, cx| {
                 list.row(index - track_list::ROWS_BEFORE, compact, window, cx)
             });

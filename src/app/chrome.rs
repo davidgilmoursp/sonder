@@ -162,6 +162,9 @@ pub(super) struct Toolbar {
     pub(super) artist_header: Option<Entity<artist_header::ArtistHeader>>,
     /// The docked progress New's toolbar last drew.
     docked: f32,
+    /// This version's notes have not been opened yet. New marks the avatar
+    /// for it and lists them in the account menu.
+    whats_new_unseen: bool,
     menu_open: bool,
     /// When a press outside the menu last closed it. The avatar's own click
     /// lands just after, and must not open the menu again.
@@ -223,6 +226,7 @@ impl Toolbar {
             suggestion_query: String::new(),
             suggestion_selection: None,
             docked: 0.,
+            whats_new_unseen: whats_new::unseen(),
             search_row: false,
             live: Vec::new(),
             live_task: None,
@@ -887,6 +891,9 @@ impl Toolbar {
             .id("search-field")
             .test_support()
             .relative()
+            .when(title_bar::own_window_controls(palette.style), |field| {
+                field.occlude()
+            })
             // Clicking back into a field that never lost focus (the dropdown
             // closed because the page was clicked) brings the dropdown back.
             .on_mouse_down(
@@ -953,11 +960,15 @@ impl Toolbar {
                     .text_color(rgb(palette.text))
                     .text_size(tokens::CAPTION_TEXT)
                     .when(palette.new_look(), |hint| new_look::key_hint(hint, palette))
-                    .child(if cfg!(target_os = "macos") {
-                        "⌘ K"
-                    } else {
-                        "Ctrl K"
-                    }),
+                    .child(
+                        if cfg!(target_os = "macos")
+                            && !title_bar::own_window_controls(palette.style)
+                        {
+                            "⌘ K"
+                        } else {
+                            "Ctrl K"
+                        },
+                    ),
             )
             .child(
                 gpui_kit::canvas(
@@ -978,6 +989,7 @@ impl Toolbar {
     /// New's back arrow. With somewhere to go it is a round button; with
     /// nowhere, only the button's outline, which takes no click or focus.
     fn back_slot(&self, palette: CadencePalette, cx: &mut Context<Self>) -> AnyElement {
+        let own_controls = title_bar::own_window_controls(palette.style);
         match self.back_target {
             Some(origin) => new_look::button(
                 components::filled_button(palette, "detail-back")
@@ -993,6 +1005,7 @@ impl Toolbar {
                 palette.text_primary,
             ))
             .test_support()
+            .when(own_controls, |back| back.occlude())
             .on_click(cx.listener(move |_, _, _, cx| {
                 cx.emit(ToolbarEvent::Navigate(origin));
             }))
@@ -1000,6 +1013,7 @@ impl Toolbar {
             None => new_look::idle_back(palette)
                 .id("detail-back")
                 .test_support()
+                .when(own_controls, |back| back.occlude())
                 .role(gpui_kit::Role::Button)
                 // GPUI has no disabled state to report, so the name says it.
                 .aria_label("Back, unavailable")
@@ -1030,6 +1044,14 @@ impl Toolbar {
         self.artist_header = Some(header);
     }
 
+    /// Called once the notes are opened.
+    pub(super) fn clear_whats_new_badge(&mut self, cx: &mut Context<Self>) {
+        if self.whats_new_unseen {
+            self.whats_new_unseen = false;
+            cx.notify();
+        }
+    }
+
     /// The line under the account name: the newest failure if there is one,
     /// otherwise how far the Spotify connection has got.
     fn account_detail(&self, cx: &App) -> SharedString {
@@ -1055,6 +1077,35 @@ impl Toolbar {
             || SharedString::new_static("Spotify account"),
             |profile| profile.display_name.clone(),
         )
+    }
+
+    fn whats_new_item(&self, palette: CadencePalette, cx: &mut Context<Self>) -> impl IntoElement {
+        components::menu_item(
+            palette,
+            "account-whats-new",
+            CadenceIcon::Sparkle,
+            "What’s new",
+            false,
+        )
+        .test_support()
+        .when(self.whats_new_unseen, |item| {
+            item.child(
+                new_look::primary(div(), palette)
+                    .ml_auto()
+                    .px_2()
+                    .py_0p5()
+                    .rounded_full()
+                    .text_color(rgb(palette.on_accent))
+                    .text_size(tokens::CAPTION_TEXT)
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .child("New"),
+            )
+        })
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.menu_open = false;
+            cx.emit(ToolbarEvent::Navigate(Route::WhatsNew));
+            cx.notify();
+        }))
     }
 
     fn account_menu(
@@ -1152,7 +1203,11 @@ impl Toolbar {
                         .on_click(cx.listener(|_, _, _, cx| {
                             cx.emit(ToolbarEvent::OpenSettings);
                         })),
-                    ),
+                    )
+                    // New keeps the release notes here, not in the sidebar.
+                    .when(palette.new_look(), |group| {
+                        group.child(self.whats_new_item(palette, cx))
+                    }),
             )
             .when(self.session.read(cx).is_ready(), |menu| {
                 menu.child(
@@ -1198,6 +1253,9 @@ impl Render for Toolbar {
             _ => None,
         };
         let artist_dock_width = Rems(if compact { 7.5 } else { 10.5 });
+        // Sonder's own window controls stand at the end of this row, and its
+        // empty parts move the window.
+        let own_controls = title_bar::own_window_controls(palette.style);
 
         div()
             .h(tokens::TOOLBAR_HEIGHT)
@@ -1207,7 +1265,9 @@ impl Render for Toolbar {
             .justify_between()
             .gap_4()
             .map(|bar| {
-                if palette.new_look() {
+                if own_controls {
+                    bar.pr(title_bar::reserved_width())
+                } else if palette.new_look() {
                     // Flush with the card's left edge.
                     bar.pr_7()
                 } else {
@@ -1223,6 +1283,8 @@ impl Render for Toolbar {
                     .when(self.route == Route::Artist, |group| {
                         group.flex_1().min_w_0()
                     })
+                    // The search bar gives way first to the window controls.
+                    .when(own_controls, |group| group.min_w_0())
                     // New keeps the arrow's place on every page, so the search
                     // bar never moves.
                     .when(palette.new_look(), |group| {
@@ -1335,6 +1397,14 @@ impl Render for Toolbar {
                         components::filled_button(palette, "account")
                             .hover(|style| style.opacity(0.9))
                             .test_support()
+                            .when(own_controls, |avatar| avatar.occlude())
+                            .when(palette.new_look(), |avatar| {
+                                avatar.aria_label(if self.whats_new_unseen {
+                                    "Account, see what’s new"
+                                } else {
+                                    "Account"
+                                })
+                            })
                             .size_10()
                             .rounded_full()
                             .text_color(rgb(palette.on_accent))
@@ -1369,6 +1439,27 @@ impl Render for Toolbar {
                                     components::initials(&profile_name),
                                     window,
                                 ),
+                            })
+                            // A dot on its top right edge until the notes are
+                            // opened, ringed in the frame's colour.
+                            .when(palette.new_look() && self.whats_new_unseen, |avatar| {
+                                avatar.relative().child(
+                                    div()
+                                        .absolute()
+                                        .top(Rems(-0.0625))
+                                        .right_0()
+                                        .size(Rems(0.6875))
+                                        .rounded_full()
+                                        .bg(rgb(palette.accent))
+                                        .shadow(vec![
+                                            gpui_kit::BoxShadow::new(
+                                                px(0.),
+                                                px(0.),
+                                                rgb(palette.canvas).into(),
+                                            )
+                                            .spread_radius(px(3.)),
+                                        ]),
+                                )
                             })
                             .on_click(cx.listener(|this, _, _, cx| {
                                 // A press on the avatar while the menu is open

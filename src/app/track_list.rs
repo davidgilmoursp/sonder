@@ -34,6 +34,8 @@ pub(super) struct TrackList {
     menu_open: Option<(Rc<str>, usize)>,
     inline_rows: bool,
     queue_mode: bool,
+    /// The queue standing in its own card, where the columns are tighter.
+    narrow_queue: bool,
     /// Liked Songs, playlists and local files stay plain unless the listener
     /// turns on stripes for their own lists.
     plain_rows: bool,
@@ -80,6 +82,7 @@ impl TrackList {
             menu_open: None,
             inline_rows: false,
             queue_mode: false,
+            narrow_queue: false,
             plain_rows: false,
             hide_header: false,
             plays_column: false,
@@ -105,6 +108,15 @@ impl TrackList {
         self.queue_mode = true;
         self.hide_header = true;
         self
+    }
+
+    /// Follows where the queue is drawn: in its own card, or as the wider
+    /// drawer over the page.
+    pub(super) fn set_narrow_queue(&mut self, narrow: bool, cx: &mut Context<Self>) {
+        if self.narrow_queue != narrow {
+            self.narrow_queue = narrow;
+            cx.notify();
+        }
     }
 
     /// Artist top tracks are a bounded section inside the page's outer list.
@@ -254,19 +266,24 @@ impl TrackList {
     }
 
     /// Whether rows use the narrow layout, which drops the album column.
-    pub(super) fn is_compact(&self, window: &Window) -> bool {
-        self.queue_mode || is_compact_content_layout(window)
+    pub(super) fn is_compact(&self, window: &Window, cx: &App) -> bool {
+        self.queue_mode || new_look::is_compact_song_list(window, cx)
     }
 
     /// The titles above the rows, for pages that scroll the list with
     /// everything else.
-    pub(super) fn column_titles(&self, palette: CadencePalette, window: &Window) -> AnyElement {
+    pub(super) fn column_titles(
+        &self,
+        palette: CadencePalette,
+        window: &Window,
+        cx: &App,
+    ) -> AnyElement {
         if self.hide_header {
             return div().into_any_element();
         }
         track_row::track_list_header(
             palette,
-            self.is_compact(window),
+            self.is_compact(window, cx),
             self.plays_column,
             self.xray_column,
         )
@@ -395,6 +412,7 @@ impl TrackList {
         };
         track_row::TrackRow::new(index, track, palette, self.image_cache.clone())
             .compact(compact)
+            .narrow(self.narrow_queue)
             .striped(striped)
             .when_some(like, |row, (liked, busy)| {
                 row.like(
@@ -1039,7 +1057,7 @@ const SHOW_IN_FOLDER: &str = "Show in folder";
 impl Render for TrackList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = appearance::Appearance::palette(cx);
-        let compact = self.queue_mode || is_compact_content_layout(window);
+        let compact = self.is_compact(window, cx);
         if self.inline_rows {
             let rows = (0..self.track_count())
                 .map(|index| self.row(index, compact, window, cx))

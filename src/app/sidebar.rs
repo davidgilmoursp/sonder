@@ -14,7 +14,8 @@ pub(super) enum SidebarEvent {
         album: model::AlbumRef,
         origin: Route,
     },
-    /// The dashed button shown while there are no playlists.
+    /// The dashed button shown while there are no playlists, and New's + beside
+    /// the Playlists heading.
     CreatePlaylist,
     /// "Delete playlist" was chosen in a playlist's right-click menu.
     DeletePlaylist(model::Playlist),
@@ -164,6 +165,13 @@ fn row_ink(palette: CadencePalette, selected: bool, classic: u32) -> u32 {
     }
 }
 
+/// New's Playlists row is not one of the nav rows: it heads the list below.
+const PLAYLISTS_NAV: usize = 2;
+/// The heading's height in the open sidebar, and the + at its right end.
+const HEADING_HEIGHT: Rems = Rems(1.75);
+/// New's panel button at the right of the open sidebar's brand row.
+const PANEL_BUTTON_SIZE: Rems = Rems(2.25);
+
 /// One line of section-label text: the body size times GPUI's default line height.
 /// How long the Albums section takes to arrive or leave.
 const ALBUMS_SETTLE: f32 = 0.32;
@@ -300,6 +308,7 @@ pub(super) struct Sidebar {
     /// The toggle and navigation rows draw keyboard focus on the fill inside
     /// them, so they own their focus handles.
     toggle_focus: FocusHandle,
+    new_playlist_focus: FocusHandle,
     /// One per entry of [`NAV_ITEMS`], in the same order.
     nav_focus: [FocusHandle; NAV_ITEMS.len()],
     whats_new_focus: FocusHandle,
@@ -360,6 +369,7 @@ impl Sidebar {
             shown_width: Rc::new(Cell::new(width)),
             tab_target: y2k::TabTarget::default(),
             toggle_focus: cx.focus_handle().tab_stop(true),
+            new_playlist_focus: cx.focus_handle().tab_stop(true),
             nav_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             whats_new_focus: cx.focus_handle().tab_stop(true),
             whats_new_unseen: whats_new::unseen(),
@@ -697,6 +707,15 @@ impl Sidebar {
         cx.notify();
     }
 
+    /// The width the sidebar is at, or is gliding to.
+    pub(super) fn target_width(&self) -> Rems {
+        if self.collapsed {
+            COLLAPSED_SIDEBAR_WIDTH
+        } else {
+            expanded_sidebar_width(self.compact_layout)
+        }
+    }
+
     pub(super) fn set_compact_layout(&mut self, compact: bool, cx: &mut Context<Self>) {
         if self.compact_layout != compact {
             self.compact_layout = compact;
@@ -831,6 +850,164 @@ impl Sidebar {
             })
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(SidebarEvent::Navigate(target))))
             .into_any_element()
+    }
+
+    /// New's one "Playlists" heading: it opens the Playlists page and carries
+    /// the + that makes a playlist. In the narrow sidebar the two stack as the
+    /// Playlists icon and a +, and every part glides between the two layouts.
+    fn playlists_heading(
+        &self,
+        transition: &RowTransition,
+        palette: CadencePalette,
+        window: &mut Window,
+        cx: &Context<Self>,
+    ) -> Div {
+        let index = PLAYLISTS_NAV;
+        let item = &NAV_ITEMS[index];
+        let route = item.route;
+        let selected = self.route == route;
+        let collapsed = self.collapsed;
+        let progress = transition.progress;
+        let row_width = transition.row_width;
+        let lerp = |from: Rems, to: Rems| from + (to - from) * progress;
+        let hover = self.hover.transition(index, cx.background_executor().now());
+        let fill_color = row_fill(palette, selected, palette.canvas, hover, window, cx);
+        let focus = &self.nav_focus[index];
+        let focus_visible = components::is_focus_visible(focus, window);
+        // Where the glyph sits on the narrow rail, as in every nav row.
+        let (rail_width, rail_left, rail_pad) =
+            sidebar_fill_geometry(NAV_ROW_PAD, NAV_GLYPH_WIDTH, row_width, 0.);
+        let height = lerp(tokens::NAV_ROW_HEIGHT, HEADING_HEIGHT);
+        let width = lerp(rail_width, row_width - HEADING_HEIGHT - Rems(0.5));
+        let left = lerp(rail_left, Rems(0.));
+        let ink = row_ink(
+            palette,
+            selected,
+            if selected {
+                palette.text_primary
+            } else {
+                palette.text
+            },
+        );
+        let fill = div()
+            .relative()
+            .w(width)
+            .h(height)
+            .ml(left)
+            .rounded(new_look::ROW_RADIUS)
+            .overflow_hidden()
+            .bg(fill_color)
+            .map(|fill| selected_material(fill, palette, selected))
+            .when(focus_visible, |fill| {
+                fill.shadow(row_focus(palette, selected))
+            })
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(rail_pad)
+                    .w_5()
+                    .flex()
+                    .items_center()
+                    .opacity(1. - progress)
+                    .child(components::icon(
+                        if selected {
+                            item.selected_icon
+                        } else {
+                            item.icon
+                        },
+                        tokens::CONTROL_ICON,
+                        row_ink(palette, selected, palette.text_primary),
+                    )),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(NAV_ROW_PAD)
+                    .flex()
+                    .items_center()
+                    .gap(Rems(0.3125))
+                    .opacity(progress)
+                    .child(div().whitespace_nowrap().child(item.label))
+                    .child(components::icon(
+                        CadenceIcon::ChevronRight,
+                        Rems(0.75),
+                        palette.text_muted,
+                    )),
+            );
+        let link = components::bare_button(item.id)
+            .test_support()
+            .track_focus(focus)
+            .aria_selected(selected)
+            .aria_label(item.label)
+            .absolute()
+            .top_0()
+            .left_0()
+            .h(height)
+            .justify_start()
+            .text_color(rgb(ink))
+            .text_size(tokens::BODY_TEXT)
+            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+            .child(fill)
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                this.hover
+                    .set(index, *hovered, cx.background_executor().now());
+                cx.notify();
+            }))
+            .when(collapsed, |row| {
+                rail_tooltip(row, item.label.into(), self.tooltip_anchor.clone())
+            })
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(SidebarEvent::Navigate(route))));
+
+        // Below the icon on the rail, at the heading's right end when open.
+        let size = lerp(rail_width, HEADING_HEIGHT);
+        let hover = new_look::veil(palette);
+        let add = components::control(palette, div().id("sidebar-new-playlist"))
+            .test_support()
+            .track_focus(&self.new_playlist_focus)
+            .aria_label("Create playlist")
+            .absolute()
+            .left(lerp(rail_left, row_width - HEADING_HEIGHT - Rems(0.375)))
+            .top(lerp(tokens::NAV_ROW_HEIGHT + Rems(0.25), Rems(0.)))
+            .size(size)
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(new_look::ROW_RADIUS)
+            .hover(move |style| style.bg(hover))
+            .child(components::icon(
+                CadenceIcon::Plus,
+                tokens::CONTROL_ICON,
+                palette.text,
+            ))
+            .map(|add| {
+                if collapsed {
+                    rail_tooltip(add, "Create playlist".into(), self.tooltip_anchor.clone())
+                } else {
+                    add.tooltip(|window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new("Create playlist")
+                            .build(window, cx)
+                    })
+                }
+            })
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::CreatePlaylist)));
+
+        // The sidebar column's gap is a rem; these close it to the rows' own
+        // spacing on the rail and open it to the heading's when expanded.
+        div()
+            .relative()
+            .flex_none()
+            .h(lerp(
+                tokens::NAV_ROW_HEIGHT * 2. + Rems(0.25),
+                HEADING_HEIGHT,
+            ))
+            .mt(lerp(Rems(-0.75), Rems(0.25)))
+            .mb(lerp(Rems(0.), Rems(-0.5)))
+            .child(link)
+            .child(add)
     }
 
     /// The foot of the rail: What's new, with a pill while this version's
@@ -1032,15 +1209,22 @@ impl Sidebar {
             row_width,
         };
         let show_local_files = self.library.read(cx).has_local_files();
+        let new_look = palette.new_look();
         let nav_rows: Vec<_> = NAV_ITEMS
             .iter()
             .zip(&self.nav_focus)
             .filter(|(item, _)| item.route != Route::LocalFiles || show_local_files)
+            .filter(|(item, _)| !(new_look && item.route == Route::Playlists))
             .map(|(item, focus_handle)| {
                 self.nav_item(item, focus_handle, &transition, palette, window, cx)
             })
             .collect();
-        let whats_new_footer = self.whats_new_footer(&transition, palette, window, cx);
+        // New lists What's new in the account menu, and heads the playlists
+        // with their own row.
+        let whats_new_footer =
+            (!new_look).then(|| self.whats_new_footer(&transition, palette, window, cx));
+        let playlists_heading =
+            new_look.then(|| self.playlists_heading(&transition, palette, window, cx));
         let library = self.library.read(cx);
         let playlists = if library.playlists().is_empty() {
             library.pinned_playlists().clone()
@@ -1147,7 +1331,7 @@ impl Sidebar {
             .flex()
             .flex_col()
             .gap_2()
-            .when(labels_shown, |section| {
+            .when(labels_shown && !new_look, |section| {
                 section.child(
                     collapsing(
                         div().child(components::section_label(palette, "Playlists")),
@@ -1421,7 +1605,7 @@ impl Sidebar {
             .flex()
             .flex_col()
             .gap_2()
-            .when(labels_shown, |section| {
+            .when(labels_shown && !new_look, |section| {
                 section.child(
                     collapsing(
                         div().child(components::section_label(palette, "Playlists")),
@@ -1432,11 +1616,68 @@ impl Sidebar {
                     .opacity(progress),
                 )
             })
-            .child(create_button);
+            .child(create_button)
+            .when(new_look, |section| section.opacity(progress));
+        // New's rail already has its own +, so the dashed button leaves with
+        // the labels there.
+        let show_dashed = !new_look || labels_shown;
         let (albums_in, albums_row_in) = self.albums_motion.at(now);
         let albums_section = (!self.albums_shown.is_empty() && albums_in > 0.)
             .then(|| self.albums_section(albums_in, albums_row_in, row_pad, progress, palette, cx));
         let toggle_focus_visible = components::is_focus_visible(&self.toggle_focus, window);
+        // In New only the panel button toggles the open sidebar; the mark and
+        // the name do nothing there (on Windows they move the window).
+        let split_toggle = new_look && !collapsed;
+        let toggle_label = if collapsed {
+            "Expand sidebar"
+        } else {
+            "Collapse sidebar"
+        };
+        let toggle_tooltip = move |window: &mut Window, cx: &mut App| {
+            gpui_kit::component::tooltip::Tooltip::new(toggle_label).build(window, cx)
+        };
+        let toggle_slot = if new_look {
+            let glyph = components::icon(CadenceIcon::Panel, tokens::CONTROL_ICON, palette.text);
+            if split_toggle {
+                let hover = new_look::veil(palette);
+                components::control(palette, div().id("sidebar-toggle"))
+                    .test_support()
+                    .track_focus(&self.toggle_focus)
+                    .aria_label(toggle_label)
+                    .occlude()
+                    .size(PANEL_BUTTON_SIZE)
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(new_look::ROW_RADIUS)
+                    .hover(move |style| style.bg(hover))
+                    .active(|style| style.opacity(0.82))
+                    .child(glyph)
+                    .tooltip_show_delay(Duration::ZERO)
+                    .tooltip(toggle_tooltip)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.set_collapsed(true, cx);
+                    }))
+                    .into_any_element()
+            } else {
+                div()
+                    .size(PANEL_BUTTON_SIZE)
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(glyph)
+                    .into_any_element()
+            }
+        } else {
+            components::icon(
+                CadenceIcon::ChevronLeft,
+                tokens::CONTROL_ICON,
+                palette.text_primary,
+            )
+            .into_any_element()
+        };
         let brand_fill = div()
             .h_12()
             .rounded_xl()
@@ -1445,10 +1686,12 @@ impl Sidebar {
             .items_center()
             .gap(tokens::BRAND_LABEL_GAP)
             .pr(BRAND_ROW_PAD)
-            .when(toggle_focus_visible, |fill| {
+            .when(toggle_focus_visible && !split_toggle, |fill| {
                 fill.shadow(components::inset_focus_ring(palette))
             })
-            .hover(|style| style.bg(rgb(palette.control)))
+            .when(!split_toggle, |fill| {
+                fill.hover(|style| style.bg(rgb(palette.control)))
+            })
             .map(|fill| {
                 if palette.y2k() {
                     fill.child(y2k::brand_mark(palette, BRAND_LOGO_SIZE))
@@ -1476,11 +1719,7 @@ impl Sidebar {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(components::icon(
-                        CadenceIcon::ChevronLeft,
-                        tokens::CONTROL_ICON,
-                        palette.text_primary,
-                    ))
+                    .child(toggle_slot)
                     .map(move |button| button.opacity(progress)),
             )
             .map(move |fill| {
@@ -1496,30 +1735,40 @@ impl Sidebar {
                 };
                 fill.w(width).ml(device(left)).pl(device(pad))
             });
-        let brand = components::bare_button("sidebar-toggle")
-            .test_support()
-            .track_focus(&self.toggle_focus)
-            .h_12()
-            .w_full()
-            .flex_none()
-            .justify_start()
-            .items_center()
-            .text_color(rgb(palette.text_primary))
-            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-            .child(brand_fill)
-            .tooltip_show_delay(Duration::ZERO)
-            .tooltip(move |window, cx| {
-                gpui_kit::component::tooltip::Tooltip::new(if collapsed {
-                    "Expand sidebar"
-                } else {
-                    "Collapse sidebar"
-                })
-                .build(window, cx)
-            })
-            .on_click(cx.listener(|this, _, _, cx| {
-                let collapsed = !this.collapsed;
-                this.set_collapsed(collapsed, cx);
-            }));
+        let brand = if split_toggle {
+            div()
+                .h_12()
+                .w_full()
+                .flex_none()
+                .flex()
+                .items_center()
+                .text_color(rgb(palette.text_primary))
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .child(brand_fill)
+                .into_any_element()
+        } else {
+            components::bare_button("sidebar-toggle")
+                .test_support()
+                .track_focus(&self.toggle_focus)
+                // On New's narrow rail the mark is the one thing to click, so
+                // it is not part of the window's drag space.
+                .when(new_look, |brand| brand.aria_label(toggle_label).occlude())
+                .h_12()
+                .w_full()
+                .flex_none()
+                .justify_start()
+                .items_center()
+                .text_color(rgb(palette.text_primary))
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .child(brand_fill)
+                .tooltip_show_delay(Duration::ZERO)
+                .tooltip(toggle_tooltip)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let collapsed = !this.collapsed;
+                    this.set_collapsed(collapsed, cx);
+                }))
+                .into_any_element()
+        };
 
         let me = services::AppServices::session(cx)
             .read(cx)
@@ -1595,7 +1844,9 @@ impl Sidebar {
                         div()
                             .flex()
                             .flex_col()
-                            .when(labels_shown, |nav| {
+                            // Level with the page card's first row.
+                            .when(new_look, |nav| nav.pt_2())
+                            .when(labels_shown && !new_look, |nav| {
                                 // The label sits outside the rows' gapped column, and the
                                 // space under it is its own padding on an inner div, so one
                                 // height shrinks to nothing: a negative margin or padding on
@@ -1617,6 +1868,7 @@ impl Sidebar {
                             })
                             .child(div().flex().flex_col().gap_1().children(nav_rows)),
                     )
+                    .children(playlists_heading)
                     .when(show_pinned, |sidebar| {
                         sidebar.child(
                             div()
@@ -1632,7 +1884,9 @@ impl Sidebar {
                     })
                     .children(albums_section)
                     .when(show_create, |panel| {
-                        panel.child(create_section).child(div().flex_1())
+                        panel
+                            .when(show_dashed, |panel| panel.child(create_section))
+                            .child(div().flex_1())
                     })
                     .when(!show_pinned && !show_create, |panel| {
                         panel.child(div().flex_1())
@@ -1643,7 +1897,7 @@ impl Sidebar {
                         !cx.reduce_motion(),
                         &transition,
                     ))
-                    .child(whats_new_footer),
+                    .children(whats_new_footer),
             )
             .children(playlist_menu)
     }

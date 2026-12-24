@@ -878,6 +878,9 @@ pub(super) struct ArtistPage {
     content_guessed_at: Pixels,
     pending_album_anchor: Option<gpui_kit::ListOffset>,
     pub(super) header_motion: Entity<artist_header::ArtistHeader>,
+    /// How visible the header's identity was when New's buttons were drawn.
+    identity_opacity: f32,
+    _header_subscription: Subscription,
     loaded: bool,
     error: Option<SharedString>,
     loaded_at: Option<SystemTime>,
@@ -964,6 +967,18 @@ impl ArtistPage {
     pub(super) fn new(backend: BackendHandle, cx: &mut Context<Self>) -> Self {
         let track_list = cx.new(|cx| TrackList::new(cx).with_inline_rows().with_plays_column());
         let header_motion = cx.new(|cx| artist_header::ArtistHeader::new(cx));
+        // New's Play and Shuffle are part of the page and fade with the
+        // header's identity, so the page repaints while that changes.
+        let header_subscription =
+            cx.observe(&header_motion, |page: &mut ArtistPage, header, cx| {
+                let opacity = header.read(cx).identity_opacity();
+                if page.identity_opacity != opacity
+                    && appearance::Appearance::palette(cx).new_look()
+                {
+                    page.identity_opacity = opacity;
+                    cx.notify();
+                }
+            });
         let content_state = gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, px(256.));
         content_state.set_scroll_handler({
             let page = cx.weak_entity();
@@ -1000,6 +1015,8 @@ impl ArtistPage {
             releases: ReleaseView::default(),
             all_state: gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, px(256.)),
             header_motion,
+            identity_opacity: 1.,
+            _header_subscription: header_subscription,
             content_layout: None,
             content_columns: 1,
             content_guessed_at: px(0.),
@@ -3183,11 +3200,11 @@ impl PlaylistPage {
                 .w_full()
                 .pl(pad)
                 .pr(pad + px(16.))
-                .child(self.track_list.read(cx).column_titles(palette, window))
+                .child(self.track_list.read(cx).column_titles(palette, window, cx))
                 .into_any_element();
         }
         if index < track_list::ROWS_BEFORE + songs {
-            let compact = self.track_list.read(cx).is_compact(window);
+            let compact = self.track_list.read(cx).is_compact(window, cx);
             let row = self.track_list.update(cx, |list, cx| {
                 list.row(index - track_list::ROWS_BEFORE, compact, window, cx)
             });
@@ -3450,8 +3467,144 @@ impl ArtistPage {
             .w_full()
             .h(header_height)
             .flex_none()
-            .child(background);
+            .child(background)
+            .when(palette.new_look(), |header| {
+                header.children(self.play_actions(palette, window, cx))
+            });
         header.into_any_element()
+    }
+
+    /// New's Play and Shuffle, under the artist's name. They belong to the
+    /// page, so they scroll with it and come before the songs for the keyboard,
+    /// and they fade with the big identity the header draws over them. Held
+    /// in place but off while the songs load; gone when there are none.
+    fn play_actions(
+        &self,
+        palette: CadencePalette,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let loading = self.tracks.is_empty() && !self.loaded;
+        if self.tracks.is_empty() && !loading {
+            return None;
+        }
+        let header = self.header_motion.read(cx);
+        let opacity = header.identity_opacity();
+        if opacity <= 0. {
+            return None;
+        }
+        // Mostly faded, they are no longer something to click or tab to.
+        let live = !loading && opacity > 0.2;
+        let rem = window.rem_size();
+        let edge = header.viewport_width - Rems(2.).to_pixels(rem);
+        let start = artist_header::NAME_LEFT.to_pixels(rem);
+        // A very narrow page drops the word, then slides the pair left.
+        let labelled = edge - start >= Rems(11.).to_pixels(rem);
+        let narrowest = Rems(6.75).to_pixels(rem);
+        let left = if labelled {
+            start
+        } else {
+            start.min(edge - narrowest).max(Rems(2.).to_pixels(rem))
+        };
+
+        let action = |id: &'static str, label: &'static str, is_primary: bool| {
+            let shape = |button: gpui_kit::Stateful<gpui_kit::Div>| {
+                button
+                    .h(artist_header::ACTIONS_HEIGHT)
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .map(|button| {
+                        if is_primary && labelled {
+                            button.px_6().gap(Rems(0.4375))
+                        } else {
+                            button.w(artist_header::ACTIONS_HEIGHT)
+                        }
+                    })
+            };
+            let ink = if is_primary {
+                palette.on_accent
+            } else {
+                palette.text_primary
+            };
+            let glyph = if is_primary {
+                CadenceIcon::Play
+            } else {
+                CadenceIcon::Shuffle
+            };
+            let face = |button: gpui_kit::Stateful<gpui_kit::Div>| {
+                button
+                    .text_color(rgb(ink))
+                    .text_size(Rems(0.9375))
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .child(components::icon(glyph, tokens::CONTROL_ICON, ink))
+                    .when(is_primary && labelled, |button| button.child("Play"))
+            };
+            if live {
+                let button = new_look::button(
+                    shape(components::filled_button(palette, id)),
+                    palette,
+                    is_primary,
+                )
+                .aria_label(label)
+                .tooltip(move |window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(label).build(window, cx)
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.play_popular(!is_primary, cx);
+                }));
+                face(button).test_support()
+            } else {
+                let button = shape(div().id(id))
+                    .role(gpui_kit::Role::Button)
+                    // GPUI has no disabled state to report, so the name says it.
+                    .aria_label(format!("{label}, unavailable"));
+                let button = if is_primary {
+                    new_look::primary(button, palette)
+                } else {
+                    new_look::secondary(button, palette)
+                };
+                face(button).test_support()
+            }
+        };
+        let play = action("artist-play", "Play popular songs", true);
+        let shuffle = action("artist-shuffle", "Shuffle popular songs", false);
+        Some(
+            div()
+                .absolute()
+                .top(artist_header::ACTIONS_TOP)
+                .left(left)
+                .flex()
+                .items_center()
+                .gap_3()
+                .opacity(if loading { 0.45 * opacity } else { opacity })
+                .child(play)
+                .child(shuffle)
+                .into_any_element(),
+        )
+    }
+
+    /// Plays the artist's popular songs, all that loaded and not only the rows
+    /// showing: from the first, or shuffled from a random one.
+    fn play_popular(&mut self, shuffled: bool, cx: &mut Context<Self>) {
+        if self.tracks.is_empty() {
+            return;
+        }
+        let mut tracks = self.tracks.to_vec();
+        services::AppServices::player(cx).update(cx, |player, cx| {
+            if shuffled {
+                if !player.shuffle() {
+                    player.toggle_shuffle(cx);
+                }
+                // Shuffle picks only from the songs after the one playing, so
+                // the random first song is turned to the front: none is left out.
+                let start = fastrand::usize(..tracks.len());
+                tracks.rotate_left(start);
+            }
+            player.play_context(tracks, 0, cx);
+        });
     }
 }
 
@@ -3944,11 +4097,11 @@ impl AlbumPage {
                 .w_full()
                 .pl(pad)
                 .pr(pad + px(16.))
-                .child(self.track_list.read(cx).column_titles(palette, window))
+                .child(self.track_list.read(cx).column_titles(palette, window, cx))
                 .into_any_element();
         }
         if index < track_list::ROWS_BEFORE + songs {
-            let compact = self.track_list.read(cx).is_compact(window);
+            let compact = self.track_list.read(cx).is_compact(window, cx);
             let row = self.track_list.update(cx, |list, cx| {
                 list.row(index - track_list::ROWS_BEFORE, compact, window, cx)
             });

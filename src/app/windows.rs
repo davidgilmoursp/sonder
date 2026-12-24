@@ -115,7 +115,12 @@ pub(super) fn open_main_window(cx: &mut App) {
             is_resizable: true,
             titlebar: Some(gpui_kit::TitlebarOptions {
                 title: Some("Sonder".into()),
-                appears_transparent: cfg!(target_os = "macos"),
+                // New has its own window controls on Windows, so the system's
+                // title bar is left off from the first frame.
+                appears_transparent: cfg!(target_os = "macos")
+                    || title_bar::own_window_controls(
+                        services::AppServices::preferences(cx).theme_style,
+                    ),
                 traffic_light_position: Some(traffic_light_position(Theme::global(cx).font_size)),
             }),
             ..Default::default()
@@ -303,15 +308,19 @@ fn win_window(
     cx: &mut App,
 ) -> Option<windows_sys::Win32::Foundation::HWND> {
     handle?
-        .update(cx, |_, window, _| {
-            let handle = raw_window_handle::HasWindowHandle::window_handle(window).ok()?;
-            match handle.as_raw() {
-                raw_window_handle::RawWindowHandle::Win32(handle) => Some(handle.hwnd.get() as _),
-                _ => None,
-            }
-        })
+        .update(cx, |_, window, _| hwnd(window))
         .ok()
         .flatten()
+}
+
+/// The window's Win32 handle.
+#[cfg(target_os = "windows")]
+pub(super) fn hwnd(window: &Window) -> Option<windows_sys::Win32::Foundation::HWND> {
+    let handle = raw_window_handle::HasWindowHandle::window_handle(window).ok()?;
+    match handle.as_raw() {
+        raw_window_handle::RawWindowHandle::Win32(handle) => Some(handle.hwnd.get() as _),
+        _ => None,
+    }
 }
 
 #[cfg(target_os = "macos")]

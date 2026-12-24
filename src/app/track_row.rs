@@ -346,6 +346,8 @@ pub(super) struct TrackRow {
     menu_position: Option<gpui_kit::Point<Pixels>>,
     /// Sits on the faint band that marks every other row.
     striped: bool,
+    /// In the queue's own card, which is too narrow for a page's columns.
+    narrow: bool,
 }
 
 impl TrackRow {
@@ -379,7 +381,13 @@ impl TrackRow {
             like: None,
             menu_position: None,
             striped: false,
+            narrow: false,
         }
+    }
+
+    pub(super) fn narrow(mut self, narrow: bool) -> Self {
+        self.narrow = narrow;
+        self
     }
 
     pub(super) fn hover_transition(
@@ -647,12 +655,23 @@ impl RenderOnce for TrackRow {
         });
         let on_play = self.on_play;
         let on_restart = self.on_restart;
+        let (side_pad, index_width, gutter, like_width, time_width) = if self.narrow {
+            (Rems(0.5), Rems(2.), Rems(0.25), Rems(2.), Rems(3.))
+        } else {
+            (
+                Rems(0.75),
+                INDEX_COLUMN_WIDTH,
+                COLUMN_GUTTER,
+                LIKE_COLUMN_WIDTH,
+                TIME_COLUMN_WIDTH,
+            )
+        };
         let row = components::row_button(palette, ("spotify-track", index))
             .test_support()
             .group("track-row")
             .w_full()
             .h(if self.dense { Rems(3.25) } else { Rems(3.75) })
-            .px_3()
+            .px(side_pad)
             .rounded_lg()
             .justify_start()
             .bg(base)
@@ -670,7 +689,7 @@ impl RenderOnce for TrackRow {
                     .id(("track-index", index))
                     .test_support()
                     .relative()
-                    .w(INDEX_COLUMN_WIDTH)
+                    .w(index_width)
                     .h_8()
                     .flex_none()
                     .flex()
@@ -708,7 +727,7 @@ impl RenderOnce for TrackRow {
                         .rounded_md()
                         // A true circle, centred in its column.
                         .when(palette.y2k() && self.current, |button| {
-                            let side = (INDEX_COLUMN_WIDTH - gpui_kit::Rems(2.)) * 0.5;
+                            let side = (index_width - gpui_kit::Rems(2.)) * 0.5;
                             y2k::candy(button, palette)
                                 .left(side)
                                 .right(side)
@@ -756,7 +775,7 @@ impl RenderOnce for TrackRow {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .pr(COLUMN_GUTTER)
+                    .pr(gutter)
                     .flex()
                     .items_center()
                     .gap_2p5()
@@ -824,7 +843,7 @@ impl RenderOnce for TrackRow {
             })
             .child(
                 div()
-                    .w(LIKE_COLUMN_WIDTH)
+                    .w(like_width)
                     .flex_none()
                     .flex()
                     .items_center()
@@ -870,7 +889,7 @@ impl RenderOnce for TrackRow {
                 div()
                     .id(("track-duration", index))
                     .test_support()
-                    .w(TIME_COLUMN_WIDTH)
+                    .w(time_width)
                     .flex_none()
                     .flex()
                     .items_center()

@@ -34,6 +34,14 @@ const NAME_LEAD: f32 = 0.25;
 /// The line for monthly listeners under the name. Always kept free, so the
 /// name does not move when the count arrives.
 const LISTENERS_ROW: f32 = 1.75;
+/// How far New lifts the name and the listeners line, to make room under them
+/// for Play and Shuffle.
+const ACTIONS_LIFT: f32 = 3.;
+/// Where New's Play and Shuffle start, down from the top of the page: their
+/// bottom edge sits half a rem above the portrait's.
+pub(super) const ACTIONS_TOP: Rems = Rems(15.);
+/// How tall those two buttons are.
+pub(super) const ACTIONS_HEIGHT: Rems = Rems(3.);
 
 /// How heavy the artist's name is set.
 #[cfg(not(test))]
@@ -115,6 +123,11 @@ impl ArtistHeader {
         self.current
     }
 
+    /// How visible the big picture and name still are, 0 to 1.
+    pub fn identity_opacity(&self) -> f32 {
+        1. - smoothstep(0.25, 0.75, self.current)
+    }
+
     /// The small picture and name as New's toolbar draws them, beside the
     /// account. Nothing until the page has mostly scrolled.
     pub fn frame_dock(
@@ -132,6 +145,9 @@ impl ArtistHeader {
         Some(
             div()
                 .absolute()
+                .when(title_bar::own_window_controls(palette.style), |dock| {
+                    dock.occlude()
+                })
                 // Left of the account: its 40px and a gap.
                 .right(Rems(3.5))
                 .top(Rems(0.25))
@@ -255,7 +271,8 @@ impl Render for ArtistHeader {
         // The large identity is part of the page: it scrolls up with it and
         // fades out as the dock takes over.
         let hero_scroll = unit(self.scrolled);
-        let hero_opacity = 1. - smoothstep(0.25, 0.75, p);
+        let hero_opacity = self.identity_opacity();
+        let actions_lift = if palette.new_look() { ACTIONS_LIFT } else { 0. };
         let name_width = (end.size.width - unit(2.5)).max(unit(1.));
         let mut header =
             div()
@@ -309,7 +326,8 @@ impl Render for ArtistHeader {
                             unit(
                                 4. - lift + tokens::ARTIST_ARTWORK.size.0
                                     - NAME_LEAD
-                                    - LISTENERS_ROW,
+                                    - LISTENERS_ROW
+                                    - actions_lift,
                             ) - hero_scroll,
                         )
                         .opacity(hero_opacity)
@@ -333,8 +351,11 @@ impl Render for ArtistHeader {
                         .absolute()
                         .left(NAME_LEFT.to_pixels(rem))
                         .top(
-                            unit(4. - lift + tokens::ARTIST_ARTWORK.size.0 + 2.75 - LISTENERS_ROW)
-                                - hero_scroll,
+                            unit(
+                                4. - lift + tokens::ARTIST_ARTWORK.size.0 + 2.75
+                                    - LISTENERS_ROW
+                                    - actions_lift,
+                            ) - hero_scroll,
                         )
                         .opacity(hero_opacity)
                         .text_size(px(15.) * (rem / px(16.)))

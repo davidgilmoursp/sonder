@@ -19,6 +19,13 @@ use gpui_kit::{
 pub(super) const CARD_RADIUS: f32 = 20.;
 /// Room between the page card and the window's right edge.
 pub(super) const CARD_MARGIN: Rems = Rems(0.75);
+/// The queue's own card beside the page card.
+pub(super) const QUEUE_CARD_WIDTH: Rems = Rems(22.);
+/// The least the page card may be left with beside it; with less room the
+/// queue is a drawer over the page, as in the other looks.
+const PAGE_CARD_MIN: Rems = Rems(35.);
+/// Below this the song rows beside the queue drop the album column.
+const PAGE_CARD_ALBUM_MIN: Rems = Rems(40.);
 /// The search bar in the frame.
 pub(super) const SEARCH_HEIGHT: Rems = Rems(2.625);
 /// Text fields and the search bar.
@@ -27,6 +34,64 @@ pub(super) const FIELD_RADIUS: Rems = Rems(0.875);
 pub(super) const MENU_RADIUS: Rems = Rems(1.125);
 /// A sidebar row.
 pub(super) const ROW_RADIUS: Rems = Rems(0.75);
+
+// --- The queue card ---------------------------------------------------------
+
+/// What the queue's card leaves of the window, while one stands beside the page.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct PageRoom {
+    /// The width the card and the gap before it take from the page.
+    pub(super) taken: Rems,
+    /// How wide the page card comes to be.
+    pub(super) card: Pixels,
+}
+
+/// Where [`PageRoom`] is kept for the pages to read. `None` when the queue is
+/// closed, or is a drawer over the page.
+#[derive(Default)]
+struct QueueBeside(Option<PageRoom>);
+
+impl gpui_kit::Global for QueueBeside {}
+
+/// The room beside a queue card, if the window has it: `sidebar` is the width
+/// the sidebar is at or gliding to.
+pub(super) fn queue_room(viewport: Pixels, rem: Pixels, sidebar: Rems) -> Option<PageRoom> {
+    let taken = QUEUE_CARD_WIDTH + CARD_MARGIN;
+    let card = viewport - (sidebar + taken + CARD_MARGIN).to_pixels(rem);
+    (card >= PAGE_CARD_MIN.to_pixels(rem)).then_some(PageRoom { taken, card })
+}
+
+/// Records whether the queue stands beside the page in this frame.
+pub(super) fn set_queue_room(room: Option<PageRoom>, cx: &mut App) {
+    if cx.try_global::<QueueBeside>().and_then(|queue| queue.0) != room {
+        cx.set_global(QueueBeside(room));
+    }
+}
+
+fn queue_beside(cx: &App) -> Option<PageRoom> {
+    cx.try_global::<QueueBeside>().and_then(|queue| queue.0)
+}
+
+/// The width a page chooses its layout by: the window's, less the queue card
+/// standing beside it.
+pub(super) fn page_width(window: &Window, cx: &App) -> Pixels {
+    let taken = queue_beside(cx).map_or(px(0.), |room| room.taken.to_pixels(window.rem_size()));
+    window.viewport_size().width - taken
+}
+
+/// Whether a page takes its narrow layout.
+pub(super) fn is_compact_page(window: &Window, cx: &App) -> bool {
+    uses_compact_content_layout(page_width(window, cx), window.rem_size())
+}
+
+/// Whether song rows drop the album column. Beside the queue the column stays,
+/// cut short, for as long as the card can spare it.
+pub(super) fn is_compact_song_list(window: &Window, cx: &App) -> bool {
+    match queue_beside(cx) {
+        Some(room) => room.card < PAGE_CARD_ALBUM_MIN.to_pixels(window.rem_size()),
+        None => is_compact_content_layout(window),
+    }
+}
 
 // --- Palettes ---------------------------------------------------------------
 

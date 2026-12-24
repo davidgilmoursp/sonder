@@ -522,8 +522,15 @@ impl Workspace {
         cx.notify();
     }
 
-    fn set_theme_style(&mut self, style: ThemeStyle, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn set_theme_style(
+        &mut self,
+        style: ThemeStyle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         appearance::Appearance::set_style(style, window, cx);
+        // New on Windows has its own controls; the others keep the system bar.
+        title_bar::set_system_title_bar_hidden(window, title_bar::own_window_controls(style));
         if let Some(result) = services::AppServices::set_theme_style(style, cx)
             && let Some(error) = services::preference_save_error("theme", result)
         {
@@ -746,6 +753,7 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = appearance::Appearance::palette(cx);
+        let own_controls = title_bar::own_window_controls(palette.style);
         let compact_layout = is_compact_content_layout(window);
         // While the session is not ready the sign-in window shows this
         // confirmation; rendering it here too would double the modal.
@@ -787,6 +795,21 @@ impl Render for Workspace {
         }
         // A closed pane stays drawn until it has slid out.
         let lyrics_view = lyrics_view.or_else(|| self.lyrics.read(cx).leaving(cx));
+        // New stands the queue beside the page as its own card while the
+        // window has room for both.
+        let queue_room = (palette.new_look() && self.player_bar.read(cx).queue_open())
+            .then(|| {
+                new_look::queue_room(
+                    window.viewport_size().width,
+                    window.rem_size(),
+                    self.sidebar.read(cx).target_width(),
+                )
+            })
+            .flatten();
+        new_look::set_queue_room(queue_room, cx);
+        let queue_beside = queue_room.is_some();
+        self.queue_drawer
+            .update(cx, |drawer, _| drawer.beside = queue_beside);
         let queue_shown =
             self.player_bar.read(cx).queue_open() || self.queue_drawer.read(cx).leaving(cx);
         if self.wheel_route != Some(route) {
@@ -832,6 +855,8 @@ impl Render for Workspace {
             .font_family(y2k::font_family(palette))
             .text_color(rgb(palette.text))
             .child(smooth_scroll::input(self.wheel_scroll.clone()))
+            // Painted first, so whatever takes a click above it can block it.
+            .when(own_controls, |root| root.child(title_bar::drag_area()))
             .map(|root| {
                 // The page and everything that slides over it.
                 let page = div()
@@ -873,22 +898,43 @@ impl Render for Workspace {
                 let strip = (lyrics_view == Some(LyricsView::Strip)).then(|| self.lyrics.clone());
                 let row = div().relative().flex_1().min_h_0().flex();
                 let panels = |row: Div| {
-                    row.when(queue_shown, |row| row.child(self.queue_drawer.clone()))
-                        .when(lyrics_view == Some(LyricsView::Panel), |row| {
-                            row.child(self.lyrics.clone())
-                        })
+                    row.when(queue_shown && !queue_beside, |row| {
+                        row.child(self.queue_drawer.clone())
+                    })
+                    .when(lyrics_view == Some(LyricsView::Panel), |row| {
+                        row.child(self.lyrics.clone())
+                    })
                 };
                 if palette.new_look() {
                     // The frame holds the rail, the toolbar and the player;
-                    // the page and its panels share one rounded card.
+                    // the page and its panels share one rounded card, and the
+                    // queue has a second one when there is room.
                     let card = div()
                         .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .flex()
+                        .overflow_hidden()
+                        .child(page);
+                    let cards = div()
                         .flex_1()
                         .min_h_0()
                         .mr(new_look::CARD_MARGIN)
                         .flex()
-                        .overflow_hidden()
-                        .child(page);
+                        .gap(new_look::CARD_MARGIN)
+                        .child(panels(card).child(new_look::card_corners(palette)))
+                        .when(queue_beside, |cards| {
+                            cards.child(
+                                div()
+                                    .relative()
+                                    .flex_none()
+                                    .w(new_look::QUEUE_CARD_WIDTH)
+                                    .min_h_0()
+                                    .child(self.queue_drawer.clone())
+                                    .child(new_look::card_corners(palette)),
+                            )
+                        });
                     let column = div()
                         .flex_1()
                         .min_w_0()
@@ -896,7 +942,7 @@ impl Render for Workspace {
                         .flex()
                         .flex_col()
                         .child(self.toolbar.clone())
-                        .child(panels(card).child(new_look::card_corners(palette)));
+                        .child(cards);
                     return root
                         .child(row.child(self.sidebar.clone()).child(column))
                         .children(strip)
@@ -957,6 +1003,10 @@ impl Render for Workspace {
             )
             .when(app_change_open, |root| {
                 root.child(deferred(self.app_change_confirmation(palette, cx)))
+            })
+            // Above every scrim and dialog, as the system's buttons would be.
+            .when(own_controls, |root| {
+                root.child(deferred(title_bar::controls(palette, window)).with_priority(10))
             })
             .into_any_element()
     }

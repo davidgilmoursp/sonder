@@ -1115,6 +1115,9 @@ pub(super) struct QueueDrawer {
     entered: Option<std::time::Instant>,
     /// When it was closed, while it is still sliding out.
     left: Option<std::time::Instant>,
+    /// New's own card beside the page, instead of a drawer over it. The
+    /// workspace decides which, each time it draws.
+    pub(super) beside: bool,
     _tracks_subscription: Subscription,
 }
 
@@ -1129,6 +1132,7 @@ impl QueueDrawer {
             tracks,
             entered: None,
             left: None,
+            beside: false,
         }
     }
 
@@ -1141,8 +1145,12 @@ impl QueueDrawer {
     }
 
     /// The drawer was just closed: it fades out while sliding back to the edge.
+    /// The card beside the page just goes, as the page takes its room back.
     pub(super) fn closed(&mut self, cx: &mut Context<Self>) {
-        if !cx.reduce_motion() && self.left.is_none() {
+        if self.beside {
+            self.entered = None;
+            cx.notify();
+        } else if !cx.reduce_motion() && self.left.is_none() {
             self.left = Some(cx.background_executor().now());
             cx.notify();
         }
@@ -1196,8 +1204,49 @@ impl QueueDrawer {
         let player = self.player.read(cx);
         let playback_context = player.context().clone();
         self.tracks.update(cx, |list, cx| {
+            list.set_narrow_queue(self.beside, cx);
             list.show("queue-track-list", playback_context, cx)
         });
+
+        let header = |title_size: Rems, weight: gpui_kit::FontWeight, cx: &mut Context<Self>| {
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .mb_6()
+                .child(
+                    components::heading_face(div(), palette)
+                        .text_size(title_size)
+                        .font_weight(weight)
+                        .text_color(rgb(palette.text_primary))
+                        .child("Queue"),
+                )
+                .child(
+                    components::icon_button(palette, "close-queue", CadenceIcon::Close)
+                        .test_support()
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(CloseQueue))),
+                )
+        };
+
+        if self.beside {
+            // New's own card: it fills its slot and only fades in.
+            return div()
+                .id("queue-drawer")
+                .test_support()
+                .occlude()
+                .size_full()
+                .flex()
+                .flex_col()
+                .opacity(arrival)
+                .pt_6()
+                .px_4()
+                .rounded(px(new_look::CARD_RADIUS))
+                .bg(rgb(palette.surface))
+                .child(header(Rems(1.875), gpui_kit::FontWeight::SEMIBOLD, cx).px_2())
+                .child(components::section_label(palette, "Now playing").px_2())
+                .child(self.tracks.clone())
+                .into_any_element();
+        }
 
         div()
             .id("queue-drawer")
@@ -1231,25 +1280,11 @@ impl QueueDrawer {
             })
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .mb_6()
-                    .child(
-                        components::heading_face(div(), palette)
-                            .text_size(tokens::DRAWER_TITLE_TEXT)
-                            .font_weight(gpui_kit::FontWeight::MEDIUM)
-                            .text_color(rgb(palette.text_primary))
-                            .child("Queue"),
-                    )
-                    .child(
-                        components::icon_button(palette, "close-queue", CadenceIcon::Close)
-                            .test_support()
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(CloseQueue))),
-                    ),
-            )
+            .child(header(
+                tokens::DRAWER_TITLE_TEXT,
+                gpui_kit::FontWeight::MEDIUM,
+                cx,
+            ))
             .child(components::section_label(palette, "Now playing"))
             .child(self.tracks.clone())
             .into_any_element()

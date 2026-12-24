@@ -484,6 +484,7 @@ mod settings;
 mod sidebar;
 mod smooth_scroll;
 mod soloist_setup;
+mod title_bar;
 mod tokens;
 mod top_listening;
 mod track_list;

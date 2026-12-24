@@ -1920,6 +1920,11 @@ pub(crate) fn run() {
             .collect();
         let zoom = list("ZOOM").map_or(0, |zoom| zoom.parse().expect("a percentage"));
         PREVIEW_ZOOM.store(zoom, Ordering::Relaxed);
+        // New draws Sonder's own window controls on Windows; the previews show
+        // them unless NEW_CONTROLS=0 asks for the macOS look.
+        crate::app::title_bar::force(
+            style == ThemeStyle::New && list("CONTROLS").as_deref() != Some("0"),
+        );
         let mut all = scenes();
         use crate::app::mini_player::Shape;
         all.push(("settings-themes", Scene::SettingsThemes));

@@ -2495,7 +2495,7 @@ fn theme_sample_scale(window: &Window, cx: &App) -> f32 {
     if appearance::Appearance::palette(cx).new_look() {
         chrome += new_look::CARD_MARGIN.0;
     }
-    let room = window.viewport_size().width / window.rem_size()
+    let room = new_look::page_width(window, cx) / window.rem_size()
         - sidebar.0
         - tokens::SETTINGS_NAV_WIDTH.0
         - chrome;

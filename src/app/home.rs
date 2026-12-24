@@ -1199,7 +1199,7 @@ impl Render for HomePage {
         let palette = appearance::Appearance::palette(cx);
         // Room for the page in the pixels it comes to at 100% zoom: the window
         // less the sidebar and the page's own margins.
-        let mut room = window.viewport_size().width / window.rem_size() * 16. - PAGE_CHROME;
+        let mut room = new_look::page_width(window, cx) / window.rem_size() * 16. - PAGE_CHROME;
         // Y2K's sheet keeps a margin from the window's edge.
         if palette.y2k() {
             room -= y2k::SHEET_MARGIN.0 * 16. + 2.;

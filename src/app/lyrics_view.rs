@@ -997,7 +997,8 @@ impl Render for LyricsPane {
         if page {
             // The cover goes beside the lyrics when the page is wide enough
             // for both, and alone and centred when the song has no lyrics.
-            let beside = window.viewport_size().width >= window.rem_size() * NOW_PLAYING_MIN_WIDTH;
+            let beside =
+                new_look::page_width(window, cx) >= window.rem_size() * NOW_PLAYING_MIN_WIDTH;
             let cover = track.as_ref().filter(|_| beside).map(|track| {
                 let cache = services::AppServices::image_cache(cx);
                 div()

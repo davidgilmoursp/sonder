@@ -56,11 +56,18 @@ pub(super) enum CadenceIcon {
     ChevronUp,
     Link,
     Plus,
+    /// New's sidebar button: a window with its side pane ruled off.
+    Panel,
+    /// The window controls, drawn as Windows draws them: thin and square.
+    WindowMinimize,
+    WindowMaximize,
+    WindowRestore,
+    WindowClose,
 }
 
 impl CadenceIcon {
     #[cfg(test)]
-    pub(super) const ALL: [Self; 50] = [
+    pub(super) const ALL: [Self; 55] = [
         Self::Home,
         Self::HomeFilled,
         Self::Heart,
@@ -108,6 +115,11 @@ impl CadenceIcon {
         Self::ChevronUp,
         Self::Link,
         Self::Plus,
+        Self::Panel,
+        Self::WindowMinimize,
+        Self::WindowMaximize,
+        Self::WindowRestore,
+        Self::WindowClose,
         Self::ChevronRight,
         Self::More,
         Self::Trash,
@@ -162,6 +174,11 @@ impl CadenceIcon {
             Self::ChevronUp => "chevron-up",
             Self::Link => "link",
             Self::Plus => "plus",
+            Self::Panel => "panel",
+            Self::WindowMinimize => "window-minimize",
+            Self::WindowMaximize => "window-maximize",
+            Self::WindowRestore => "window-restore",
+            Self::WindowClose => "window-close",
             Self::ChevronRight => "chevron-right",
             Self::More => "more",
             Self::Trash => "trash",
