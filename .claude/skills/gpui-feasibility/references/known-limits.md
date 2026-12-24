@@ -2,8 +2,8 @@
 
 Verdicts: ✅ yes · 🟡 yes with a workaround · ❌ no · ❓ not found, unverified.
 Source paths: `GP` = `~/.cargo/registry/src/*/gpui-pre-0.3.7/src`. Sonder pins
-`gpui-kit 0.7.0` and a patched `vendor/gpui-pre-windows` (only the debug shader
-loading differs; see `vendor/gpui-pre-windows/CADENCE_PATCH.md`).
+`gpui-kit 0.7.0` and a patched `vendor/gpui-pre-windows` (debug shader loading
+and hiding the title bar differ; see `vendor/gpui-pre-windows/CADENCE_PATCH.md`).
 Checked 2026-11-24 unless a row says otherwise.
 
 ## Things that work
@@ -29,6 +29,9 @@ Checked 2026-11-24 unless a row says otherwise.
 | Text underline (solid, wavy), per-range colour and weight | ✅ | `text_decoration_*`; `StyledText::with_highlights` (used for search highlighting). |
 | Virtualised long lists | ✅ | `uniform_list`. |
 | Overlays and menus above content | ✅ | `deferred`, `anchored`, `occlude`. |
+| Soft fade or mask over a picture | 🟡 | No mask in the style system. Build a small alpha picture on the CPU and stretch it over the image (`wash`, `src/app/artist_art.rs`). Checked 2026-12-24. |
+| Stretched picture without an edge line | 🟡 | A magnified image's last half-pixel can be sampled with its neighbour in the atlas and show as a line. Draw it past where it is wanted: a repeated-edge pad or a clear tail (`SIDE_OVER`, `WASH_TAIL`). Seen in Metal renders, 2026-12-24. |
+| A window with no system title bar, switched while open (Windows) | 🟡 | `gpui` has no call for it; Sonder's `vendor/gpui-pre-windows` takes a registered window message (`src/app/title_bar.rs`). Own buttons need `window_control_area` and `.occlude()`. Checked on real Windows in CI (`src/app/test_support/windows_smoke.rs`). 2026-12-24. |
 | Window blur or material | 🟡 | `WindowBackgroundAppearance::{Transparent, Blurred, MicaBackdrop, MicaAltBackdrop}` (`GP/platform.rs:2461-2468`). `Blurred` is "not always supported"; Mica is Windows 11 only. Sonder tried window styles in 0.8.66 to 0.8.68 and removed them in 0.8.69, so check with the user first. |
 
 ## Things that do not work
