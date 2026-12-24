@@ -8892,3 +8892,33 @@ fn only_new_with_its_own_title_bar_draws_window_controls() {
     assert_eq!(drawn(&mut fixture), 0, "Classic keeps the system's bar");
     crate::app::title_bar::force(false);
 }
+
+#[test]
+fn a_small_zoomed_window_keeps_its_top_row_clear_of_the_window_controls() {
+    crate::app::title_bar::force(true);
+    let mut fixture = new_fixture(720.);
+    fixture.update(|window, cx| {
+        let zoom = crate::storage::UiZoom::from_percent(130).unwrap();
+        appearance::Appearance::set_ui_zoom(zoom, cx).unwrap();
+        window.refresh();
+    });
+    let clear = |fixture: &mut Fixture, where_: &str| {
+        fixture.update(|window, _| {
+            let search = window.find("search-field").bounds();
+            let account = window.find("account").bounds();
+            let minimize = window.find("window-minimize").bounds();
+            assert!(search.right() < account.left(), "{where_}");
+            assert!(account.right() < minimize.left(), "{where_}");
+            assert!(
+                window.try_find("artist-dock-portrait").is_none(),
+                "{where_}"
+            );
+        });
+    };
+    clear(&mut fixture, "home");
+    open_new_artist(&mut fixture, "tight", 10, None);
+    clear(&mut fixture, "artist");
+    wheel(&mut fixture, -900.);
+    clear(&mut fixture, "scrolled artist");
+    crate::app::title_bar::force(false);
+}

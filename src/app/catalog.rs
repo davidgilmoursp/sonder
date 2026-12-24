@@ -1967,9 +1967,25 @@ impl ArtistPage {
             };
         }
         if !self.loaded {
+            let rows = components::list_skeleton_rows(palette, 3);
             return div()
                 .px_8()
-                .child(components::list_skeleton_rows(palette, 3))
+                // New keeps the heading's place, so nothing moves when the
+                // songs arrive.
+                .map(|page| {
+                    if appearance::Appearance::palette(cx).new_look() {
+                        page.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_3()
+                                .child(popular_heading(palette))
+                                .child(rows),
+                        )
+                    } else {
+                        page.child(rows)
+                    }
+                })
                 .child(
                     div()
                         .mt_6()
@@ -2066,23 +2082,13 @@ impl ArtistPage {
 
     fn popular(&self, cx: &mut Context<Self>) -> AnyElement {
         let palette = self.page_palette(cx);
-        let heading = |id, title| {
-            div()
-                .id(id)
-                .test_support()
-                .text_xl()
-                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                .text_color(rgb(palette.text_primary))
-                .map(|heading| components::heading_face(heading, palette))
-                .child(title)
-        };
         div()
             .px_8()
             .w_full()
             .flex()
             .flex_col()
             .gap_3()
-            .child(heading("artist-popular-heading", "Popular"))
+            .child(popular_heading(palette))
             .when(self.tracks.is_empty(), |section| {
                 section.child(components::page_detail(
                     palette,
@@ -3370,6 +3376,17 @@ fn album_skeleton_card(palette: CadencePalette) -> Div {
 }
 
 /// A full row of placeholders for the releases still to come.
+fn popular_heading(palette: CadencePalette) -> impl IntoElement {
+    div()
+        .id("artist-popular-heading")
+        .test_support()
+        .text_xl()
+        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+        .text_color(rgb(palette.text_primary))
+        .map(|heading| components::heading_face(heading, palette))
+        .child("Popular")
+}
+
 fn album_skeleton_row(palette: CadencePalette, columns: usize) -> impl IntoElement {
     let mut row = div().w_full().flex().items_start().gap_2();
     for _ in 0..columns.max(1) {

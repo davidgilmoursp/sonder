@@ -142,6 +142,22 @@ fn row_fill(palette: CadencePalette, chosen: bool) -> gpui_kit::Rgba {
     }
 }
 
+/// The narrowest window, in interface units, whose top row still has room for
+/// the window controls beside the key hint and the docked artist name. Only a
+/// small window zoomed in falls under it.
+const TOP_ROW_ROOM: Rems = Rems(42.5);
+
+/// Narrower than this, the docked artist name leaves the search bar too short
+/// for its key hint.
+const ARTIST_HINT_ROOM: Rems = Rems(50.);
+
+/// Whether the top row, holding Sonder's own window controls, has to leave out
+/// what it can do without.
+fn is_tight_top_row(palette: CadencePalette, window: &Window) -> bool {
+    title_bar::own_window_controls(palette.style)
+        && window.viewport_size().width < TOP_ROW_ROOM.to_pixels(window.rem_size())
+}
+
 /// The bar above the page: search on the left, account on the right.
 pub(super) struct Toolbar {
     search_input: Entity<InputState>,
@@ -888,6 +904,19 @@ impl Toolbar {
         } else {
             tokens::SEARCH_FIELD_WIDTH
         };
+        let tight = is_tight_top_row(palette, window);
+        let hint = !tight
+            && !(title_bar::own_window_controls(palette.style)
+                && self.route == Route::Artist
+                && window.viewport_size().width < ARTIST_HINT_ROOM.to_pixels(window.rem_size()));
+        // In a tight row the dropdown also stops at the window's edge.
+        let menu_width = match self.search_bounds.get() {
+            Some(field) if tight => {
+                let room = window.viewport_size().width - field.origin.x - px(8.);
+                Rems(width.0.min(room / window.rem_size()))
+            }
+            _ => width,
+        };
         components::glass_search_frame(palette, &self.search_input, window, cx)
             .id("search-field")
             .test_support()
@@ -951,26 +980,28 @@ impl Toolbar {
                     .min_w_0()
                     .h_full(),
             )
-            .child(
-                div()
-                    .px_1p5()
-                    .py_0p5()
-                    .rounded_md()
-                    .bg(rgb(palette.surface_raised))
-                    .bg(gpui_kit::rgba(0xFFFFFF14))
-                    .text_color(rgb(palette.text))
-                    .text_size(tokens::CAPTION_TEXT)
-                    .when(palette.new_look(), |hint| new_look::key_hint(hint, palette))
-                    .child(
-                        if cfg!(target_os = "macos")
-                            && !title_bar::own_window_controls(palette.style)
-                        {
-                            "⌘ K"
-                        } else {
-                            "Ctrl K"
-                        },
-                    ),
-            )
+            .when(hint, |field| {
+                field.child(
+                    div()
+                        .px_1p5()
+                        .py_0p5()
+                        .rounded_md()
+                        .bg(rgb(palette.surface_raised))
+                        .bg(gpui_kit::rgba(0xFFFFFF14))
+                        .text_color(rgb(palette.text))
+                        .text_size(tokens::CAPTION_TEXT)
+                        .when(palette.new_look(), |hint| new_look::key_hint(hint, palette))
+                        .child(
+                            if cfg!(target_os = "macos")
+                                && !title_bar::own_window_controls(palette.style)
+                            {
+                                "⌘ K"
+                            } else {
+                                "Ctrl K"
+                            },
+                        ),
+                )
+            })
             .child(
                 gpui_kit::canvas(
                     {
@@ -983,7 +1014,7 @@ impl Toolbar {
                 .inset_0(),
             )
             .when(self.suggestions_open(), |field| {
-                field.child(deferred(self.suggestion_menu(palette, width, cx)))
+                field.child(deferred(self.suggestion_menu(palette, menu_width, cx)))
             })
     }
 
@@ -1257,6 +1288,7 @@ impl Render for Toolbar {
         // Sonder's own window controls stand at the end of this row, and its
         // empty parts move the window.
         let own_controls = title_bar::own_window_controls(palette.style);
+        let tight = is_tight_top_row(palette, window);
 
         div()
             .h(tokens::TOOLBAR_HEIGHT)
@@ -1287,9 +1319,10 @@ impl Render for Toolbar {
                     // The search bar gives way first to the window controls,
                     // down to a width the docked name has to make way for.
                     .when(own_controls, |group| group.min_w_0())
-                    .when(own_controls && self.route == Route::Artist, |group| {
-                        group.min_w(Rems(13.5))
-                    })
+                    .when(
+                        own_controls && !tight && self.route == Route::Artist,
+                        |group| group.min_w(Rems(13.5)),
+                    )
                     // New keeps the arrow's place on every page, so the search
                     // bar never moves.
                     .when(palette.new_look(), |group| {
@@ -1341,7 +1374,9 @@ impl Render for Toolbar {
                     .relative()
                     .when(self.route == Route::Artist, |anchor| {
                         let room = artist_dock_width + Rems(3.25);
-                        if own_controls {
+                        if tight {
+                            anchor.flex_none()
+                        } else if own_controls {
                             // As wide as the margin below and the button, and
                             // narrower when the row has no room for that.
                             anchor
@@ -1356,9 +1391,9 @@ impl Render for Toolbar {
                     // New's page stops under the toolbar, so the toolbar draws
                     // the artist's docked name itself.
                     .when_some(
-                        self.artist_header
-                            .as_ref()
-                            .filter(|_| self.route == Route::Artist && palette.new_look()),
+                        self.artist_header.as_ref().filter(|_| {
+                            self.route == Route::Artist && palette.new_look() && !tight
+                        }),
                         |anchor, header| {
                             // Without the margin, the anchor is the dock's
                             // room too; with it, the dock reaches into it.

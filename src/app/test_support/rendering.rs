@@ -1903,8 +1903,9 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
             | Scene::ArtistZoomLarge
             | Scene::ReadmeGlaive
     )
-        // A preview of an artist with no picture has no backdrop to check.
+        // A preview with no picture, or scrolled away, has no backdrop to check.
         && preview_choice("PICTURE").as_deref() != Some("none")
+        && preview_choice("SCROLL").is_none()
     {
         let seam = cx
             .update_window(handle.into(), |_, window, _| {
