@@ -52,6 +52,17 @@ jobs:
       - run: cargo build --locked --target x86_64-pc-windows-msvc
       - run: cargo clippy --all-targets --locked --target x86_64-pc-windows-msvc -- -D warnings
       - run: cargo test --locked --target x86_64-pc-windows-msvc
+      # The window has no system title bar with the New theme; only a real
+      # window can show that Windows still moves, snaps and closes it.
+      - name: Check the window's own title bar
+        run: cargo test --locked --target x86_64-pc-windows-msvc --test windows_title_bar
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: windows-title-bar-screenshots
+          path: target/windows-title-bar/*.png
+          if-no-files-found: ignore
+          retention-days: 14
       # macOS image baselines are intentionally checked only in macOS CI.
       - name: Build optimized executable and embedded GPUI shaders
         run: cargo build --release --locked --target x86_64-pc-windows-msvc

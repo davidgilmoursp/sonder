@@ -87,6 +87,13 @@ path = "src/ui_rendering.rs"
 harness = false
 test = false
 
+# Opens a real window, so CI asks for it by name.
+[[test]]
+name = "windows_title_bar"
+path = "src/windows_title_bar.rs"
+harness = false
+test = false
+
 [profile.dev]
 opt-level = 0
 # Full debug info made `target/` grow past 40 GB. Line tables keep backtraces

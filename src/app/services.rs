@@ -860,6 +860,12 @@ impl AppServices {
         cx.global_mut::<Self>().root = Some(root);
     }
 
+    /// The main window's page, for the check that drives a real window.
+    #[cfg(all(test, target_os = "windows"))]
+    pub(super) fn root(cx: &App) -> Option<gpui_kit::WeakEntity<Workspace>> {
+        cx.global::<Self>().root.clone()
+    }
+
     pub(super) fn main_window(cx: &App) -> Option<gpui_kit::AnyWindowHandle> {
         cx.global::<Self>().main_window
     }

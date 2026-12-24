@@ -10,6 +10,10 @@ pub(crate) mod rendering;
 
 mod interactions;
 
+#[cfg(target_os = "windows")]
+#[allow(dead_code)]
+pub(crate) mod windows_smoke;
+
 pub(super) struct BackendProbe {
     pub commands: tokio::sync::mpsc::Receiver<BackendCommand>,
     pub volume: tokio::sync::watch::Receiver<f32>,
