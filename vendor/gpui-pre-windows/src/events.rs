@@ -1,4 +1,8 @@
-use std::{cell::Cell, rc::Rc, sync::atomic::Ordering};
+use std::{
+    cell::Cell,
+    rc::Rc,
+    sync::{OnceLock, atomic::Ordering},
+};
 
 use anyhow::Context as _;
 use gpui_util::ResultExt;
@@ -14,7 +18,7 @@ use windows::{
             WindowsAndMessaging::*,
         },
     },
-    core::PCWSTR,
+    core::{PCWSTR, w},
 };
 
 use crate::*;
@@ -31,6 +35,14 @@ pub(crate) const WM_GPUI_KEYDOWN: u32 = WM_USER + 8;
 pub(crate) const WM_GPUI_DISPLAYS_CHANGED: u32 = WM_USER + 10;
 
 const SIZE_MOVE_LOOP_TIMER_ID: usize = 1;
+
+/// Cadence patch: a message the app posts to one of its windows to show or
+/// hide the system title bar while it is open. `WPARAM` 1 hides it, 0 shows
+/// it. The app registers the same name. 0 if Windows would not register it.
+fn title_bar_message() -> u32 {
+    static MESSAGE: OnceLock<u32> = OnceLock::new();
+    *MESSAGE.get_or_init(|| unsafe { RegisterWindowMessageW(w!("Sonder.GpuiTitleBar.v1")) })
+}
 
 /// Coordinates window draws on the UI thread. Owned by the platform and
 /// shared with every window (like `WindowsPlatformState::cursor_visible`),
@@ -162,6 +174,9 @@ impl WindowsWindowInner {
             WM_GPUI_GPU_DEVICE_LOST => self.handle_device_lost(lparam),
             DM_POINTERHITTEST => self.handle_dm_pointer_hit_test(wparam),
             WM_GETOBJECT => self.handle_wm_getobject(wparam, lparam),
+            _ if msg != 0 && msg == title_bar_message() => {
+                self.handle_title_bar_msg(handle, wparam)
+            }
             _ => None,
         };
         if let Some(n) = handled {
@@ -169,6 +184,36 @@ impl WindowsWindowInner {
         } else {
             unsafe { DefWindowProcW(handle, msg, wparam, lparam) }
         }
+    }
+
+    /// Cadence patch: shows or hides the system title bar of this window,
+    /// without moving it, resizing its outer rectangle or activating it.
+    fn handle_title_bar_msg(&self, handle: HWND, wparam: WPARAM) -> Option<isize> {
+        let hidden = wparam.0 != 0;
+        if self.hide_title_bar.replace(hidden) == hidden {
+            return Some(0);
+        }
+        notify_frame_changed(handle);
+        // A minimized window has no client area to measure; restoring it
+        // brings a `WM_SIZE` of its own.
+        if unsafe { IsIconic(handle) }.as_bool() {
+            return Some(0);
+        }
+        self.state.border_offset.update(handle).log_err();
+        // The client area grew or shrank by the title bar. Report it even if
+        // Windows sent no `WM_SIZE` for the frame change.
+        let mut rect = RECT::default();
+        if unsafe { GetClientRect(handle, &mut rect) }.log_err().is_some() {
+            let device_size = size(
+                DevicePixels((rect.right - rect.left).max(1)),
+                DevicePixels((rect.bottom - rect.top).max(1)),
+            );
+            let scale_factor = self.state.scale_factor.get();
+            if device_size.to_pixels(scale_factor) != self.state.logical_size.get() {
+                self.handle_size_change(device_size, scale_factor, true);
+            }
+        }
+        Some(0)
     }
 
     fn handle_move_msg(&self, handle: HWND, lparam: LPARAM) -> Option<isize> {
@@ -767,7 +812,7 @@ impl WindowsWindowInner {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> Option<isize> {
-        if !self.hide_title_bar || self.state.is_fullscreen() || wparam.0 == 0 {
+        if !self.hide_title_bar.get() || self.state.is_fullscreen() || wparam.0 == 0 {
             return None;
         }
 
@@ -851,7 +896,7 @@ impl WindowsWindowInner {
     }
 
     fn handle_create_msg(&self, handle: HWND) -> Option<isize> {
-        if self.hide_title_bar {
+        if self.hide_title_bar.get() {
             notify_frame_changed(handle);
             Some(0)
         } else {
@@ -979,7 +1024,7 @@ impl WindowsWindowInner {
             None
         };
 
-        if !self.hide_title_bar {
+        if !self.hide_title_bar.get() {
             // If the OS draws the title bar, we don't need to handle hit test messages.
             return drag_area;
         }

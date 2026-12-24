@@ -2,7 +2,7 @@
 
 Upstream: gpui-pre-windows 0.3.9, from crates.io; license: LICENSE-APACHE.
 
-Two source changes (ported unchanged in behaviour from 0.3.7):
+Three source changes (the first two ported unchanged in behaviour from 0.3.7):
 
 1. `src/clipboard.rs`: copying an image also offers the classic bitmap format
    (`CF_DIB`, composited over white) next to PNG, because many apps (Paint,
@@ -11,5 +11,12 @@ Two source changes (ported unchanged in behaviour from 0.3.7):
    alpha-correction include is inlined, and `D3DCompile` reads memory instead of
    `D3DCompileFromFile` reading the build machine's Cargo registry. Optimized
    builds continue using upstream's precompiled shaders without changes.
+3. `src/window.rs`, `src/events.rs`: whether the system title bar is hidden can
+   change while a window is open. `hide_title_bar` is a `Cell`, and the
+   registered window message `Sonder.GpuiTitleBar.v1` (posted by the app,
+   `WPARAM` 1 to hide, 0 to show) sets it, recalculates the frame with
+   `SWP_FRAMECHANGED`, refreshes `border_offset` and reports the new client size.
+   The app registers the same name in `src/app/title_bar.rs`; change both
+   together. Upstream fixes the choice at window creation.
 
-Keep both when updating GPUI until upstream carries them.
+Keep all three when updating GPUI until upstream carries them.
