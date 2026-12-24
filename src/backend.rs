@@ -25,6 +25,7 @@ use crate::{
     storage::{PlaybackSnapshot, Store},
 };
 
+const ARTIST_OVERVIEW_TIMEOUT_SECONDS: u64 = 8;
 const CATALOG_TIMEOUT_SECONDS: u64 = 30;
 /// How long a saved "new from artists you follow" answer is reused. It is
 /// one small request, so Home can look again every half hour.
@@ -3989,7 +3990,13 @@ impl CatalogFetches {
             "artist listeners request",
             async move {
                 let session = session.ok_or(crate::made_for_you::PlaybackNotConnected)?;
-                crate::artist_listeners::overview(&session, &source_id).await
+                // New's artist page holds its picture back for this answer.
+                run_with_timeout(
+                    ARTIST_OVERVIEW_TIMEOUT_SECONDS,
+                    "artist overview",
+                    crate::artist_listeners::overview(&session, &source_id),
+                )
+                .await
             },
         );
     }
