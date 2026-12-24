@@ -5,7 +5,7 @@
 //! The window needs a desktop, so this is not part of `cargo test`. It moves
 //! the pointer while it runs.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use gpui_kit::test::TestWindowExt as _;
@@ -160,12 +160,12 @@ async fn right_click_opens_menu(cx: &AsyncApp, hwnd: HWND, at: POINT) -> (bool, 
     )
 }
 
-/// Saves what is on screen where the window is.
-fn screenshot(hwnd: HWND, path: &Path) -> bool {
+/// What is on screen where the window is.
+fn grab(hwnd: HWND) -> Option<image::RgbaImage> {
     let rect = window_rect(hwnd);
     let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
     if width <= 0 || height <= 0 {
-        return false;
+        return None;
     }
     let mut pixels = vec![0u8; width as usize * height as usize * 4];
     let copied = unsafe {
@@ -217,8 +217,8 @@ fn screenshot(hwnd: HWND, path: &Path) -> bool {
         pixel[3] = 255;
     }
     copied
-        && image::RgbaImage::from_raw(width as u32, height as u32, pixels)
-            .is_some_and(|image| image.save(path).is_ok())
+        .then(|| image::RgbaImage::from_raw(width as u32, height as u32, pixels))
+        .flatten()
 }
 
 /// The window under test.
@@ -351,7 +351,7 @@ impl Target {
 
     fn shot(&self, name: &str) {
         let path = self.shots.join(format!("{name}.png"));
-        if screenshot(self.hwnd, &path) {
+        if grab(self.hwnd).is_some_and(|image| image.save(&path).is_ok()) {
             println!("      screenshot {name}.png");
         } else {
             println!("      no screenshot for {name}");
@@ -371,7 +371,94 @@ impl Target {
     }
 }
 
-async fn script(target: Target, cx: &mut AsyncApp) {
+/// Opens an artist's page with a smooth made-up photo and looks on screen for
+/// a line where the photo meets its continuation to the left. Only the real
+/// GPU shows one: it comes from how a stretched picture's edge is sampled.
+async fn artist_photo_join(target: &Target, probe: &mut super::BackendProbe, cx: &mut AsyncApp) {
+    let url = "https://fixtures.invalid/smooth.png";
+    // Blue first, as GPUI holds pictures. Smooth, so that anything drawn unlike
+    // its neighbours stands out.
+    let photo = image::RgbaImage::from_fn(640, 640, |x, y| {
+        image::Rgba([150 - (y / 16) as u8, 170, 220 - (x / 16) as u8, 255])
+    });
+    cx.update_window(target.handle, |_, _, cx| {
+        services::AppServices::image_cache(cx).update(cx, |cache, _| {
+            let photo = gpui_kit::RenderImage::new([image::Frame::new(photo)]);
+            cache.seed_artist_fixture(url, std::sync::Arc::new(photo));
+        });
+        let workspace = services::AppServices::root(cx)
+            .and_then(|root| root.upgrade())
+            .expect("workspace");
+        workspace.update(cx, |workspace, cx| {
+            let artist = model::ArtistRef {
+                name: "Artist".into(),
+                source_id: Some("smoke-artist".into()),
+                spotify_uri: None,
+            };
+            workspace.open_artist(artist, Route::LikedSongs, cx);
+        });
+    })
+    .expect("open artist");
+    let respond = loop {
+        match probe.commands.try_recv().expect("artist request") {
+            BackendCommand::LoadArtist { respond, .. } => break respond,
+            _ => continue,
+        }
+    };
+    let artist = model::Artist {
+        picture_url: Some(url.into()),
+        genres: Vec::new(),
+        provider: model::Provider::Spotify,
+        source_id: "smoke-artist".into(),
+        spotify_uri: None,
+        name: "Artist".into(),
+        artwork_url: Some(url.into()),
+    };
+    let tracks = (0..3).map(super::track).collect();
+    respond
+        .send(Ok((artist, tracks, Vec::<model::Album>::new().into())))
+        .expect("artist reply");
+    Target::wait(cx).await;
+    Target::wait(cx).await;
+    target.shot("artist-page");
+
+    let photo = target.bounds(cx, "artist-hero-photo");
+    let top = target.screen_point(cx, photo.left(), photo.top() + px(20.));
+    let window = window_rect(target.hwnd);
+    let (join, top) = ((top.x - window.left) as u32, (top.y - window.top) as u32);
+    let rows = (130. * target.scale(cx)) as u32;
+    let screen = grab(target.hwnd).expect("screen pixels");
+    // Each pixel near the join against a straight run between two clear of it.
+    let (mut worst, mut at) = (0.0_f32, (0, 0));
+    for y in top..top + rows {
+        let (left, right) = (
+            screen.get_pixel(join - 6, y).0,
+            screen.get_pixel(join + 6, y).0,
+        );
+        for step in 3..=9 {
+            let pixel = screen.get_pixel(join - 6 + step, y).0;
+            for channel in 0..3 {
+                let (from, to) = (f32::from(left[channel]), f32::from(right[channel]));
+                let expected = from + (to - from) * step as f32 / 12.;
+                let off = (f32::from(pixel[channel]) - expected).abs();
+                if off > worst {
+                    (worst, at) = (off, (join - 6 + step, y));
+                }
+            }
+        }
+    }
+    let beside = screen.get_pixel(join + 6, top + rows / 2).0;
+    check(
+        "no line where the artist's photo meets its continuation",
+        worst <= 3. && beside[0] > 80,
+        format!(
+            "join at {join}, worst step {worst:.1} at {},{}; photo beside it {beside:?}",
+            at.0, at.1
+        ),
+    );
+}
+
+async fn script(target: Target, mut probe: super::BackendProbe, cx: &mut AsyncApp) {
     let hwnd = target.hwnd;
     // The runner's screen is smaller than the default window.
     unsafe {
@@ -536,6 +623,8 @@ async fn script(target: Target, cx: &mut AsyncApp) {
     );
     target.expect_element(cx, "window-maximize", HTMAXBUTTON);
 
+    artist_photo_join(&target, &mut probe, cx).await;
+
     // Last: the close button.
     let at = target.centre(cx, "window-close");
     click(hwnd, HTCLOSE, at);
@@ -572,7 +661,7 @@ pub(crate) fn run() {
         .with_quit_mode(gpui_kit::QuitMode::Explicit)
         .run(move |cx: &mut App| {
             fonts::register(cx).expect("bundled Inter fonts");
-            let _backend = super::initialize(cx, ThemePreference::Dark);
+            let backend = super::initialize(cx, ThemePreference::Dark);
             services::AppServices::set_theme_style(ThemeStyle::New, cx);
             super::ready(cx);
             windows::open_main_window(cx);
@@ -595,7 +684,7 @@ pub(crate) fn run() {
             cx.spawn(async move |cx| {
                 // The first frames, and the fonts and images behind them.
                 Target::wait(cx).await;
-                script(target, cx).await;
+                script(target, backend, cx).await;
                 FINISHED.store(true, Ordering::SeqCst);
                 finish(HWND_UNDER_TEST.load(Ordering::SeqCst));
             })
