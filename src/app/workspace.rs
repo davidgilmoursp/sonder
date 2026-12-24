@@ -1006,6 +1006,12 @@ impl Render for Workspace {
             })
             // Above every scrim and dialog, as the system's buttons would be.
             .when(own_controls, |root| {
+                // The launch intro's backdrop is dark in either appearance.
+                let palette = if self.intro.is_some() {
+                    new_look::DARK
+                } else {
+                    palette
+                };
                 root.child(deferred(title_bar::controls(palette, window)).with_priority(10))
             })
             .into_any_element()
