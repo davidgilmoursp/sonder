@@ -13,9 +13,11 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-black.svg" alt="MIT license"></a>
 </p>
 
-![Sonder showing glaive’s artist profile](assets/glaive-profile.webp)
+![Sonder’s artist page for glaive: their photo across the top on deep blue, with Play, Shuffle and popular songs](assets/glaive-profile.webp)
 
-Artist-page preview using public [glaive](https://open.spotify.com/artist/4cJKDGSv4Dz9QycXYmo565) metadata and artwork from Spotify.
+![Sonder’s artist page for Pierce The Veil: the band’s photo across the top on olive yellow, with Play, Shuffle and popular songs](assets/pierce-the-veil-profile.webp)
+
+Artist pages in the New theme (turn it on in Settings > Themes), using public [glaive](https://open.spotify.com/artist/4cJKDGSv4Dz9QycXYmo565) and [Pierce The Veil](https://open.spotify.com/artist/4iJLPqClelZOBCBifm8Fzv) metadata and artwork from Spotify.
 
 This is an open-source Windows-focused fork of
 [infomiho/cadence](https://github.com/infomiho/cadence). The original MIT license

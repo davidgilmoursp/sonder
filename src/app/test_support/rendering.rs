@@ -339,7 +339,7 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
     }
     let height = if matches!(scene, Scene::ReadmeGlaiveDocked) {
         640.
-    } else if matches!(scene, Scene::ReadmeGlaive) {
+    } else if matches!(scene, Scene::ReadmeGlaive) && PREVIEW_STYLE.get().is_none() {
         960.
     } else {
         preview_choice("HEIGHT").map_or(820., |height| height.parse().expect("a height"))
@@ -540,7 +540,21 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
                     workspace.open_artist(model::ArtistRef { name: artist.name.clone(), source_id: Some(artist.source_id.clone()), spotify_uri: artist.spotify_uri.clone() }, Route::LikedSongs, cx);
                     let BackendCommand::LoadArtist { respond, .. } = backend.commands.try_recv().unwrap() else { panic!() };
                     respond.send(Ok((artist, tracks.clone(), albums.into()))).unwrap();
-                    services::AppServices::player(cx).update(cx, |player, cx| { player.handle_backend_event(BackendEvent::PlaybackSnapshotLoaded { current: tracks[0].clone(), next: tracks[1..].to_vec(), position_ms: 60_000 }, cx); });
+                    // Optional extras: a listener count, a sidebar of playlists
+                    // and another song playing.
+                    if let Some(listeners) = value["listeners"].as_u64() {
+                        workspace.artist.update(cx, |artist, cx| artist.fixture_monthly_listeners(listeners, cx));
+                    }
+                    if !value["playlists"].is_null() {
+                        let playlists = serde_json::from_value(value["playlists"].clone()).unwrap();
+                        workspace.library.update(cx, |library, cx| { library.handle_backend_event(BackendEvent::LibraryLoaded { generation: 0, liked_tracks: tracks.clone(), playlists }, 0, cx); });
+                        workspace.toolbar.update(cx, |toolbar, cx| toolbar.clear_whats_new_badge(cx));
+                    }
+                    let playing: model::Track = serde_json::from_value(value["playing"].clone()).unwrap_or_else(|_| tracks[0].clone());
+                    services::AppServices::player(cx).update(cx, |player, cx| {
+                        player.handle_backend_event(BackendEvent::PlaybackSnapshotLoaded { current: playing.clone(), next: tracks[1..].to_vec(), position_ms: 92_000 }, cx);
+                        player.handle_backend_event(BackendEvent::Playing { spotify_uri: playing.spotify_uri.clone().unwrap_or_default() }, cx);
+                    });
                 }
                 Scene::TrackCredits => {
                     let mut full = super::interactions::credited_track();
@@ -2265,9 +2279,13 @@ pub(crate) fn run() {
         }
         return;
     }
-    if std::env::args().any(|argument| argument == "--readme-glaive") {
+    // The README's pictures: the New theme's artist page as Windows shows it,
+    // from the artist in CADENCE_README_FIXTURE, to CADENCE_README_OUT.
+    if std::env::args().any(|argument| argument == "--readme-artist") {
+        let path = PathBuf::from(std::env::var("CADENCE_README_OUT").expect("README picture path"));
+        PREVIEW_STYLE.set(ThemeStyle::New).expect("set once");
+        crate::app::title_bar::force(true);
         let screenshot = capture(Scene::ReadmeGlaive, ThemePreference::Dark, 1280.);
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/glaive-profile.png");
         save_artifact(&screenshot, &path);
         println!("{}", path.display());
         return;

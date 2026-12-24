@@ -47,6 +47,19 @@ CADENCE_README_FIXTURE=/path/to/fixture.json cargo test --test ui_rendering --lo
 
 This writes repeatable native screenshots to `target/artist-scroll-previews`.
 
+The README's pictures are the New theme's artist page with the Windows controls,
+at 1280 by 820 and twice the density:
+
+```sh
+CADENCE_README_FIXTURE=/path/to/fixture.json CADENCE_README_OUT=/path/to/picture.png \
+  cargo test --test ui_rendering --locked -- --readme-artist
+```
+
+The fixture holds `artist`, `tracks`, `albums` and `artworks` (each a `url` and a
+local `path`), and optionally `listeners`, `playlists` and the `playing` song.
+Keep the fixture and its pictures out of the repository; commit the finished
+pictures as `assets/*-profile.webp`.
+
 
 To preview linked track credits, pinned playlists and the dedicated scrollbar gutter:
 
