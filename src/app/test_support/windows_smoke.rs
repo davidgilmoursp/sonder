@@ -377,9 +377,10 @@ impl Target {
 async fn artist_photo_join(target: &Target, probe: &mut super::BackendProbe, cx: &mut AsyncApp) {
     let url = "https://fixtures.invalid/smooth.png";
     // Blue first, as GPUI holds pictures. Smooth, so that anything drawn unlike
-    // its neighbours stands out.
-    let photo = image::RgbaImage::from_fn(640, 640, |x, y| {
-        image::Rgba([150 - (y / 16) as u8, 170, 220 - (x / 16) as u8, 255])
+    // its neighbours stands out, and small, so that it is stretched hard: the
+    // more it is, the more of what lies past its edge is drawn.
+    let photo = image::RgbaImage::from_fn(128, 128, |x, y| {
+        image::Rgba([150 - (y / 4) as u8, 170, 220 - (x / 4) as u8, 255])
     });
     cx.update_window(target.handle, |_, _, cx| {
         services::AppServices::image_cache(cx).update(cx, |cache, _| {
