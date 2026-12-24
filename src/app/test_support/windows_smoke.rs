@@ -453,11 +453,11 @@ async fn script(target: Target, cx: &mut AsyncApp) {
             },
         },
     };
-    let click = [button(MOUSEEVENTF_RIGHTDOWN), button(MOUSEEVENTF_RIGHTUP)];
+    let right_click = [button(MOUSEEVENTF_RIGHTDOWN), button(MOUSEEVENTF_RIGHTUP)];
     let sent = unsafe {
         SetForegroundWindow(hwnd);
         SetCursorPos(caption.x, caption.y);
-        SendInput(2, click.as_ptr(), std::mem::size_of::<INPUT>() as i32)
+        SendInput(2, right_click.as_ptr(), std::mem::size_of::<INPUT>() as i32)
     };
     cx.background_executor()
         .timer(Duration::from_millis(1800))
