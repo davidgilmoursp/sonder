@@ -854,6 +854,8 @@ fn release_ref(release: &model::Release) -> model::AlbumRef {
     }
 }
 
+mod artist_hero;
+
 pub(super) struct ArtistPage {
     backend: BackendHandle,
     reference: Option<model::ArtistRef>,
@@ -878,9 +880,8 @@ pub(super) struct ArtistPage {
     content_guessed_at: Pixels,
     pending_album_anchor: Option<gpui_kit::ListOffset>,
     pub(super) header_motion: Entity<artist_header::ArtistHeader>,
-    /// How visible the header's identity was when New's buttons were drawn.
-    identity_opacity: f32,
-    _header_subscription: Subscription,
+    /// New's header: the photo, its colour and where it stands.
+    hero: artist_hero::Hero,
     loaded: bool,
     error: Option<SharedString>,
     loaded_at: Option<SystemTime>,
@@ -967,18 +968,6 @@ impl ArtistPage {
     pub(super) fn new(backend: BackendHandle, cx: &mut Context<Self>) -> Self {
         let track_list = cx.new(|cx| TrackList::new(cx).with_inline_rows().with_plays_column());
         let header_motion = cx.new(|cx| artist_header::ArtistHeader::new(cx));
-        // New's Play and Shuffle are part of the page and fade with the
-        // header's identity, so the page repaints while that changes.
-        let header_subscription =
-            cx.observe(&header_motion, |page: &mut ArtistPage, header, cx| {
-                let opacity = header.read(cx).identity_opacity();
-                if page.identity_opacity != opacity
-                    && appearance::Appearance::palette(cx).new_look()
-                {
-                    page.identity_opacity = opacity;
-                    cx.notify();
-                }
-            });
         let content_state = gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, px(256.));
         content_state.set_scroll_handler({
             let page = cx.weak_entity();
@@ -989,6 +978,10 @@ impl ArtistPage {
                 // A weak page avoids a ListState -> handler -> ListState cycle.
                 cx.defer(move |cx| {
                     let _ = page.update(cx, |page, cx| {
+                        if appearance::Appearance::palette(cx).new_look() {
+                            page.update_dock(rem, cx);
+                            return;
+                        }
                         let offset = -page.content_state.scroll_px_offset_for_scrollbar().y / rem;
                         let available = page.content_state.max_offset_for_scrollbar().y / rem;
                         page.header_motion
@@ -1015,8 +1008,7 @@ impl ArtistPage {
             releases: ReleaseView::default(),
             all_state: gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, px(256.)),
             header_motion,
-            identity_opacity: 1.,
-            _header_subscription: header_subscription,
+            hero: artist_hero::Hero::default(),
             content_layout: None,
             content_columns: 1,
             content_guessed_at: px(0.),
@@ -1068,6 +1060,7 @@ impl ArtistPage {
             });
             cx.notify();
         });
+        cx.notify();
     }
 
     /// Asks for the listener count; a failure only leaves the line out.
@@ -1087,6 +1080,7 @@ impl ArtistPage {
                     header.listeners_loading = false;
                     cx.notify();
                 });
+                cx.notify();
                 match result {
                     Ok(overview) => {
                         page.track_list
@@ -1156,6 +1150,10 @@ impl ArtistPage {
             });
             self.monthly_listeners = None;
             self.listeners_request = None;
+            // Never the last artist's photo or colour.
+            self.hero.reset();
+            self.track_list
+                .update(cx, |list, cx| list.set_palette(None, cx));
             self.releases = ReleaseView::default();
             self.all_state.reset(0);
         } else if retrying_failure {
@@ -1447,7 +1445,7 @@ impl ArtistPage {
         index: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let palette = appearance::Appearance::palette(cx);
+        let palette = self.page_palette(cx);
         let target = release_ref(release);
         let year = release
             .album
@@ -1511,7 +1509,7 @@ impl ArtistPage {
 
     /// "Discography", its shelves' names and "Show all".
     fn shelf_heading(&self, shelves: &model::ArtistReleases, cx: &mut Context<Self>) -> AnyElement {
-        let palette = appearance::Appearance::palette(cx);
+        let palette = self.page_palette(cx);
         let selected = self.releases.tab;
         let chips = ReleaseTab::ALL
             .into_iter()
@@ -1609,7 +1607,7 @@ impl ArtistPage {
 
     /// The "Show all" page: every release, newest first, one to a row.
     fn all_header(&self, cx: &mut Context<Self>) -> AnyElement {
-        let palette = appearance::Appearance::palette(cx);
+        let palette = self.page_palette(cx);
         {
             let name = self.reference.as_ref().map_or_else(
                 || SharedString::from("Artist"),
@@ -1665,7 +1663,7 @@ impl ArtistPage {
     }
 
     fn all_item(&mut self, index: usize, cx: &mut Context<Self>) -> AnyElement {
-        let palette = appearance::Appearance::palette(cx);
+        let palette = self.page_palette(cx);
         if let Some(release) = self.releases.all.get(index).cloned() {
             let target = release_ref(&release);
             return div()
@@ -1729,7 +1727,7 @@ impl ArtistPage {
     /// The end of "Show all": a loading line, a failure with Retry, or the
     /// trigger that asks for the next page as it scrolls into view.
     fn releases_footer(&self, cx: &mut Context<Self>) -> AnyElement {
-        let palette = appearance::Appearance::palette(cx);
+        let palette = self.page_palette(cx);
         let error = self.releases.error.clone();
         let loading =
             self.releases.request.is_some() || (!self.releases.started && error.is_none());
@@ -1827,7 +1825,7 @@ impl ArtistPage {
     }
 
     fn discography_footer(&self, columns: usize, cx: &mut Context<Self>) -> AnyElement {
-        let palette = appearance::Appearance::palette(cx);
+        let palette = self.page_palette(cx);
         let error = self.album_error.clone();
         let loading = self.album_request.is_some();
         let label = if error.is_some() {
@@ -1948,8 +1946,13 @@ impl ArtistPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let palette = self.page_palette(cx);
         if index == 0 {
-            let header = self.header(window, cx);
+            let header = if appearance::Appearance::palette(cx).new_look() {
+                self.hero(window, cx)
+            } else {
+                self.header(window, cx)
+            };
             return if self.loaded && self.error.is_none() {
                 div()
                     .relative()
@@ -1964,7 +1967,6 @@ impl ArtistPage {
             };
         }
         if !self.loaded {
-            let palette = appearance::Appearance::palette(cx);
             return div()
                 .px_8()
                 .child(components::list_skeleton_rows(palette, 3))
@@ -1982,7 +1984,7 @@ impl ArtistPage {
         }
         if let Some(error) = &self.error {
             return components::empty_state(
-                appearance::Appearance::palette(cx),
+                palette,
                 CadenceIcon::Person,
                 "Couldn’t open this artist",
                 Some(error.to_string().into()),
@@ -1995,10 +1997,8 @@ impl ArtistPage {
                 .test_support()
                 .text_xl()
                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                .text_color(rgb(appearance::Appearance::palette(cx).text_primary))
-                .map(|heading| {
-                    components::heading_face(heading, appearance::Appearance::palette(cx))
-                })
+                .text_color(rgb(palette.text_primary))
+                .map(|heading| components::heading_face(heading, palette))
                 .child(title)
         };
         if let Some(shelves) = self.releases.shelves.take() {
@@ -2021,10 +2021,7 @@ impl ArtistPage {
                 .gap_3()
                 .child(heading("artist-discography-heading", "Discography"))
                 .when(self.albums.is_empty(), |section| {
-                    section.child(components::page_detail(
-                        appearance::Appearance::palette(cx),
-                        "No releases available",
-                    ))
+                    section.child(components::page_detail(palette, "No releases available"))
                 })
                 .into_any_element();
         }
@@ -2048,7 +2045,7 @@ impl ArtistPage {
         let loading_more = self.album_request.is_some();
         for _ in end..start + columns {
             cards = cards.child(if loading_more {
-                album_skeleton_card(appearance::Appearance::palette(cx))
+                album_skeleton_card(palette)
             } else {
                 div().w(tokens::ALBUM_CARD_ARTWORK.size + Rems(1.))
             });
@@ -2068,16 +2065,15 @@ impl ArtistPage {
     }
 
     fn popular(&self, cx: &mut Context<Self>) -> AnyElement {
+        let palette = self.page_palette(cx);
         let heading = |id, title| {
             div()
                 .id(id)
                 .test_support()
                 .text_xl()
                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                .text_color(rgb(appearance::Appearance::palette(cx).text_primary))
-                .map(|heading| {
-                    components::heading_face(heading, appearance::Appearance::palette(cx))
-                })
+                .text_color(rgb(palette.text_primary))
+                .map(|heading| components::heading_face(heading, palette))
                 .child(title)
         };
         div()
@@ -2089,7 +2085,7 @@ impl ArtistPage {
             .child(heading("artist-popular-heading", "Popular"))
             .when(self.tracks.is_empty(), |section| {
                 section.child(components::page_detail(
-                    appearance::Appearance::palette(cx),
+                    palette,
                     "No popular tracks available",
                 ))
             })
@@ -2097,7 +2093,6 @@ impl ArtistPage {
                 section.child(self.track_list.clone())
             })
             .when(self.tracks.len() > POPULAR_COLLAPSED, |section| {
-                let palette = appearance::Appearance::palette(cx);
                 let expanded = self.popular_expanded;
                 let hidden = self.tracks.len() - POPULAR_COLLAPSED;
                 section.child(
@@ -2140,7 +2135,7 @@ impl ArtistPage {
     }
 
     fn album_card(&self, album: &model::Album, index: usize, cx: &mut Context<Self>) -> AnyElement {
-        let palette = appearance::Appearance::palette(cx);
+        let palette = self.page_palette(cx);
         let year = album
             .release_date
             .as_deref()
@@ -3423,23 +3418,7 @@ impl ArtistPage {
             .right_0()
             .h(backdrop_height)
             .overflow_hidden()
-            .children(backdrop.map(|image| {
-                let frame = div().absolute().inset_0().size_full();
-                // A small blurred picture fades out at its own edges. Classic
-                // hides that under the rail's line; New's card has none, so
-                // there the picture runs past the edges and is clipped.
-                if palette.new_look() {
-                    div()
-                        .absolute()
-                        .top(px(-12.))
-                        .left(px(-12.))
-                        .right(px(-12.))
-                        .bottom_0()
-                        .child(image)
-                } else {
-                    frame.child(image)
-                }
-            }))
+            .children(backdrop.map(|image| div().absolute().inset_0().size_full().child(image)))
             .child(div().absolute().inset_0().bg(gpui_kit::rgba(fade.tint)))
             .children(fade.layers.iter().map(|&(from, to, strength)| {
                 div().absolute().inset_0().bg(gpui_kit::linear_gradient(
@@ -3467,150 +3446,18 @@ impl ArtistPage {
             .w_full()
             .h(header_height)
             .flex_none()
-            .child(background)
-            .when(palette.new_look(), |header| {
-                header.children(self.play_actions(palette, window, cx))
-            });
+            .child(background);
         header.into_any_element()
-    }
-
-    /// New's Play and Shuffle, under the artist's name. They belong to the
-    /// page, so they scroll with it and come before the songs for the keyboard,
-    /// and they fade with the big identity the header draws over them. Held
-    /// in place but off while the songs load; gone when there are none.
-    fn play_actions(
-        &self,
-        palette: CadencePalette,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let loading = self.tracks.is_empty() && !self.loaded;
-        if self.tracks.is_empty() && !loading {
-            return None;
-        }
-        let header = self.header_motion.read(cx);
-        let opacity = header.identity_opacity();
-        if opacity <= 0. {
-            return None;
-        }
-        // Mostly faded, they are no longer something to click or tab to.
-        let live = !loading && opacity > 0.2;
-        let rem = window.rem_size();
-        let edge = header.viewport_width - Rems(2.).to_pixels(rem);
-        let start = artist_header::NAME_LEFT.to_pixels(rem);
-        // A very narrow page drops the word, then slides the pair left.
-        let labelled = edge - start >= Rems(11.).to_pixels(rem);
-        let narrowest = Rems(6.75).to_pixels(rem);
-        let left = if labelled {
-            start
-        } else {
-            start.min(edge - narrowest).max(Rems(2.).to_pixels(rem))
-        };
-
-        let action = |id: &'static str, label: &'static str, is_primary: bool| {
-            let shape = |button: gpui_kit::Stateful<gpui_kit::Div>| {
-                button
-                    .h(artist_header::ACTIONS_HEIGHT)
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .map(|button| {
-                        if is_primary && labelled {
-                            button.px_6().gap(Rems(0.4375))
-                        } else {
-                            button.w(artist_header::ACTIONS_HEIGHT)
-                        }
-                    })
-            };
-            let ink = if is_primary {
-                palette.on_accent
-            } else {
-                palette.text_primary
-            };
-            let glyph = if is_primary {
-                CadenceIcon::Play
-            } else {
-                CadenceIcon::Shuffle
-            };
-            let face = |button: gpui_kit::Stateful<gpui_kit::Div>| {
-                button
-                    .text_color(rgb(ink))
-                    .text_size(Rems(0.9375))
-                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .child(components::icon(glyph, tokens::CONTROL_ICON, ink))
-                    .when(is_primary && labelled, |button| button.child("Play"))
-            };
-            if live {
-                let button = new_look::button(
-                    shape(components::filled_button(palette, id)),
-                    palette,
-                    is_primary,
-                )
-                .aria_label(label)
-                .tooltip(move |window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new(label).build(window, cx)
-                })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.play_popular(!is_primary, cx);
-                }));
-                face(button).test_support()
-            } else {
-                let button = shape(div().id(id))
-                    .role(gpui_kit::Role::Button)
-                    // GPUI has no disabled state to report, so the name says it.
-                    .aria_label(format!("{label}, unavailable"));
-                let button = if is_primary {
-                    new_look::primary(button, palette)
-                } else {
-                    new_look::secondary(button, palette)
-                };
-                face(button).test_support()
-            }
-        };
-        let play = action("artist-play", "Play popular songs", true);
-        let shuffle = action("artist-shuffle", "Shuffle popular songs", false);
-        Some(
-            div()
-                .absolute()
-                .top(artist_header::ACTIONS_TOP)
-                .left(left)
-                .flex()
-                .items_center()
-                .gap_3()
-                .opacity(if loading { 0.45 * opacity } else { opacity })
-                .child(play)
-                .child(shuffle)
-                .into_any_element(),
-        )
-    }
-
-    /// Plays the artist's popular songs, all that loaded and not only the rows
-    /// showing: from the first, or shuffled from a random one.
-    fn play_popular(&mut self, shuffled: bool, cx: &mut Context<Self>) {
-        if self.tracks.is_empty() {
-            return;
-        }
-        let mut tracks = self.tracks.to_vec();
-        services::AppServices::player(cx).update(cx, |player, cx| {
-            if shuffled {
-                if !player.shuffle() {
-                    player.toggle_shuffle(cx);
-                }
-                // Shuffle picks only from the songs after the one playing, so
-                // the random first song is turned to the front: none is left out.
-                let start = fastrand::usize(..tracks.len());
-                tracks.rotate_left(start);
-            }
-            player.play_context(tracks, 0, cx);
-        });
     }
 }
 
 impl Render for ArtistPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = appearance::Appearance::palette(cx);
+        if appearance::Appearance::palette(cx).new_look() {
+            self.prepare_hero(window, cx);
+            self.update_dock(window.rem_size(), cx);
+        }
+        let palette = self.page_palette(cx);
         // Identity is synchronized on navigation/replies, not copied during
         // every page repaint. The overlay owns its finite motion independently.
         let columns = self.content_columns;
@@ -3771,7 +3618,21 @@ impl Render for ArtistPage {
                                         -content_state.scroll_px_offset_for_scrollbar().y / rem;
                                     let available =
                                         content_state.max_offset_for_scrollbar().y / rem;
-                                    if self_header.read(cx).is_stale(offset, available) {
+                                    let framed = appearance::Appearance::palette(cx).new_look();
+                                    if framed {
+                                        // The header's height goes by the card's width.
+                                        let width = bounds.size.width;
+                                        let page = page.clone();
+                                        cx.defer(move |cx| {
+                                            let _ = page.update(cx, |page, cx| {
+                                                if page.hero.card_width != width {
+                                                    page.hero.card_width = width;
+                                                    cx.notify();
+                                                }
+                                                page.update_dock(rem, cx);
+                                            });
+                                        });
+                                    } else if self_header.read(cx).is_stale(offset, available) {
                                         let header = self_header.clone();
                                         cx.defer(move |cx| {
                                             header.update(cx, |header, cx| {

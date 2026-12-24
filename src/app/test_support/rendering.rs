@@ -386,7 +386,7 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
                         BackendCommand::LoadArtist { respond, .. } => {
                             respond
                                 .send(Ok((
-                                    model::Artist { genres: Vec::new(),
+                                    model::Artist { picture_url: None, genres: Vec::new(),
                                         provider: model::Provider::Spotify,
                                         source_id: "fixture-artist".into(),
                                         spotify_uri: None,
@@ -548,7 +548,7 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
                     } else {
                         releases.send(Ok(super::gallery_results().albums.into_iter().take(5).map(|mut album| { album.release_date = Some("2026-11-07".into()); album }).collect())).unwrap();
                         respond.send(Ok(model::HomeData {
-                            artists: (0..7).map(|index| model::Artist { genres: Vec::new(),
+                            artists: (0..7).map(|index| model::Artist { picture_url: None, genres: Vec::new(),
                                 provider: model::Provider::Spotify,
                                 source_id: format!("top-{index}"),
                                 spotify_uri: None,
@@ -557,7 +557,7 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
                             }).collect(),
                         })).unwrap();
                         // The all-time chart, in another order, so some artists rise and some fall.
-                        let all_time: Vec<model::Artist> = [1, 0, 4, 2, 3, 6, 5].into_iter().map(|index: usize| model::Artist { genres: Vec::new(),
+                        let all_time: Vec<model::Artist> = [1, 0, 4, 2, 3, 6, 5].into_iter().map(|index: usize| model::Artist { picture_url: None, genres: Vec::new(),
                             provider: model::Provider::Spotify,
                             source_id: format!("top-{index}"),
                             spotify_uri: None,
@@ -2351,6 +2351,7 @@ pub(crate) fn run() {
 /// A listener who plays most after dark, with five artists in their charts.
 fn profile_data() -> model::ProfileData {
     let artist = |name: &str, genres: &[&str]| model::Artist {
+        picture_url: None,
         genres: genres.iter().map(|genre| (*genre).to_owned()).collect(),
         provider: model::Provider::Spotify,
         source_id: name.to_lowercase(),

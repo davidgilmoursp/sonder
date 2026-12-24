@@ -418,6 +418,7 @@ fn the_dropdown_asks_spotify_after_a_pause_and_opens_a_result() {
     respond
         .send(Ok(model::CatalogSearchResults {
             artists: vec![model::Artist {
+                picture_url: None,
                 genres: Vec::new(),
                 provider: model::Provider::Spotify,
                 source_id: "song-exploder".into(),
@@ -2134,6 +2135,7 @@ fn scrollbar_drag_scrolls_album_artist_playlist_and_playlists_pages() {
         respond
             .send(Ok((
                 model::Artist {
+                    picture_url: None,
                     genres: Vec::new(),
                     provider: model::Provider::Spotify,
                     source_id: "artist-scroll".into(),
@@ -2902,6 +2904,7 @@ fn empty_artist_still_has_both_sections_after_skeleton_loading() {
     respond
         .send(Ok((
             model::Artist {
+                picture_url: None,
                 genres: Vec::new(),
                 provider: model::Provider::Spotify,
                 source_id: "empty-artist".into(),
@@ -2937,6 +2940,7 @@ fn artist_tracks_scroll_into_virtualized_discography_and_albums_still_open() {
     respond
         .send(Ok((
             model::Artist {
+                picture_url: None,
                 genres: Vec::new(),
                 provider: model::Provider::Spotify,
                 source_id: "artist-flow".into(),
@@ -3064,6 +3068,7 @@ fn short_artist_pages_fully_dock_and_back_works_after_switching_artists() {
         respond
             .send(Ok((
                 model::Artist {
+                    picture_url: None,
                     genres: Vec::new(),
                     provider: model::Provider::Spotify,
                     source_id: id.into(),
@@ -4179,6 +4184,7 @@ fn search_places_artists_above_tracks_and_opens_the_selected_artist() {
     respond
         .send(Ok(model::CatalogSearchResults {
             artists: vec![model::Artist {
+                picture_url: None,
                 genres: Vec::new(),
                 provider: model::Provider::Spotify,
                 source_id: "glaive-id".into(),
@@ -4224,6 +4230,7 @@ fn search_filters_narrow_results_and_the_top_result_opens_its_artist() {
     respond
         .send(Ok(model::CatalogSearchResults {
             artists: vec![model::Artist {
+                picture_url: None,
                 genres: Vec::new(),
                 provider: model::Provider::Spotify,
                 source_id: "glaive-id".into(),
@@ -4580,6 +4587,7 @@ fn discography_cards_fit_the_available_width_at_narrow_and_wide_sizes() {
         respond
             .send(Ok((
                 model::Artist {
+                    picture_url: None,
                     genres: Vec::new(),
                     provider: model::Provider::Spotify,
                     name: "Artist".into(),
@@ -5022,6 +5030,7 @@ fn open_discography(fixture: &mut Fixture, id: &str, page: model::ArtistAlbumPag
     respond
         .send(Ok((
             model::Artist {
+                picture_url: None,
                 genres: Vec::new(),
                 provider: model::Provider::Spotify,
                 source_id: id.into(),
@@ -5377,6 +5386,7 @@ fn home_loads_top_items_once_when_opened_and_lists_no_top_artists() {
     respond
         .send(Ok(model::HomeData {
             artists: vec![model::Artist {
+                picture_url: None,
                 genres: Vec::new(),
                 provider: model::Provider::Spotify,
                 source_id: "artist-1".into(),
@@ -6834,6 +6844,7 @@ fn popular_songs_stop_at_five_until_show_more_is_pressed() {
     respond
         .send(Ok((
             model::Artist {
+                picture_url: None,
                 genres: Vec::new(),
                 provider: model::Provider::Spotify,
                 source_id: "artist-popular".into(),
@@ -6936,6 +6947,7 @@ fn the_artist_header_follows_the_page_when_the_popular_list_changes_height() {
     respond
         .send(Ok((
             model::Artist {
+                picture_url: None,
                 genres: Vec::new(),
                 provider: model::Provider::Spotify,
                 source_id: "artist-popular".into(),
@@ -7010,6 +7022,7 @@ fn an_artist_shows_its_monthly_listeners_under_the_name_once_spotify_says() {
         .expect("the artist is asked for")
         .send(Ok((
             model::Artist {
+                picture_url: None,
                 genres: Vec::new(),
                 provider: model::Provider::Spotify,
                 source_id: "artist-listeners".into(),
@@ -7501,6 +7514,7 @@ fn a_top_artist_on_the_profile_opens_that_artist() {
             workspace.navigate(Route::Profile, cx);
             workspace.profile.update(cx, |page, cx| {
                 let artist = model::Artist {
+                    picture_url: None,
                     genres: Vec::new(),
                     provider: model::Provider::Spotify,
                     source_id: "artist-glaive".into(),
@@ -8607,4 +8621,274 @@ fn new_asks_for_no_frames_while_nothing_moves() {
     // Page arrivals finish first.
     frames(&mut fixture, 120);
     assert_eq!(frames(&mut fixture, 30), 0);
+}
+
+// --- New's second round ------------------------------------------------------
+
+/// A window in the New look, `width` wide.
+fn new_fixture(width: f32) -> Fixture {
+    let mut fixture = Fixture::at_width(width);
+    fixture.update(|window, cx| appearance::Appearance::set_style(ThemeStyle::New, window, cx));
+    fixture
+}
+
+/// Opens an artist and answers with `songs` popular songs, and no picture
+/// unless `picture` names one already in the cache.
+fn open_new_artist(fixture: &mut Fixture, id: &str, songs: usize, picture: Option<&str>) {
+    let workspace = fixture.workspace.clone().expect("workspace fixture");
+    fixture.update(|_, cx| {
+        cx.set_reduce_motion(true);
+        workspace.upgrade().unwrap().update(cx, |workspace, cx| {
+            workspace.open_artist(artist_ref("Artist", id), Route::LikedSongs, cx);
+        });
+    });
+    let respond = loop {
+        match fixture.backend.commands.try_recv().expect("artist request") {
+            BackendCommand::LoadArtist { respond, .. } => break respond,
+            _ => continue,
+        }
+    };
+    respond
+        .send(Ok((
+            model::Artist {
+                picture_url: picture.map(str::to_owned),
+                genres: Vec::new(),
+                provider: model::Provider::Spotify,
+                source_id: id.into(),
+                spotify_uri: None,
+                name: "Artist".into(),
+                artwork_url: None,
+            },
+            (0..songs).map(track).collect(),
+            // Enough releases for the page to scroll well past its header.
+            (0..20)
+                .map(|index| {
+                    let mut album = super::gallery_results().albums.remove(0);
+                    album.source_id = format!("release-{index}");
+                    album
+                })
+                .collect::<Vec<_>>()
+                .into(),
+        )))
+        .unwrap();
+    fixture.update(|_, _| {});
+    fixture.update(|_, _| {});
+}
+
+fn wheel(fixture: &mut Fixture, dy: f32) {
+    fixture.update(|window, cx| {
+        window.dispatch_event(
+            gpui_kit::ScrollWheelEvent {
+                position: point(px(600.), px(400.)),
+                delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(dy))),
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+    // The toolbar hears of the docked name a frame or two later.
+    for _ in 0..3 {
+        fixture.update(|window, cx| {
+            window.simulate_next_frame(cx);
+        });
+    }
+}
+
+#[test]
+fn new_stands_the_queue_beside_a_wide_page_and_over_a_narrow_one() {
+    for (width, beside) in [(1280., true), (900., false)] {
+        let mut fixture = new_fixture(width);
+        open_new_artist(&mut fixture, "beside", 3, None);
+        let alone = fixture.update(|window, _| window.find("artist-page").bounds());
+        fixture.update(|window, cx| window.click("queue-toggle", cx));
+        fixture.update(|window, _| {
+            let queue = window.find("queue-drawer").bounds();
+            let page = window.find("artist-page").bounds();
+            if beside {
+                assert!(page.right() < queue.left(), "{width}: the page is covered");
+                assert!(page.size.width < alone.size.width);
+            } else {
+                assert!(page.right() > queue.left(), "{width}: there is no room");
+                assert_eq!(page.size.width, alone.size.width);
+            }
+            assert!(queue.right() <= window.viewport_size().width);
+        });
+    }
+}
+
+#[test]
+fn new_artist_play_and_shuffle_start_the_popular_songs() {
+    let mut fixture = new_fixture(1280.);
+    open_new_artist(&mut fixture, "actions", 8, None);
+    let ids = |tracks: &[model::Track]| -> Vec<String> {
+        tracks.iter().map(|track| track.source_id.clone()).collect()
+    };
+    let all: Vec<_> = (0..8).map(|index| track(index).source_id).collect();
+
+    fixture.update(|window, cx| window.click("artist-play", cx));
+    let BackendCommand::PlayContext { tracks, index } =
+        fixture.backend.commands.try_recv().expect("play")
+    else {
+        panic!("expected the popular songs");
+    };
+    assert_eq!((ids(&tracks), index), (all.clone(), 0));
+
+    fixture.update(|window, cx| window.click("artist-shuffle", cx));
+    assert!(matches!(
+        fixture.backend.commands.try_recv(),
+        Ok(BackendCommand::SetShuffle(true))
+    ));
+    let BackendCommand::PlayContext { tracks, index } =
+        fixture.backend.commands.try_recv().expect("shuffled play")
+    else {
+        panic!("expected the popular songs");
+    };
+    assert_eq!(index, 0, "every song is still to come");
+    let mut played = ids(&tracks);
+    played.sort();
+    let mut expected = all;
+    expected.sort();
+    assert_eq!(played, expected);
+}
+
+#[test]
+fn new_artist_name_scrolls_with_the_page_and_only_then_docks() {
+    let mut fixture = new_fixture(1280.);
+    open_new_artist(&mut fixture, "scroll", 10, None);
+    let name = |fixture: &mut Fixture| {
+        fixture.update(|window, _| window.try_find("artist-name").map(|name| name.bounds()))
+    };
+    let top = name(&mut fixture).expect("the big name");
+    fixture.update(|window, _| {
+        assert!(window.try_find("artist-dock-name").is_none());
+        // The overlay other looks fade out is not drawn over the page.
+        assert!(window.try_find("artist-moving-name").is_none());
+    });
+
+    wheel(&mut fixture, -120.);
+    let moved = name(&mut fixture).expect("still on the page");
+    assert_eq!(moved.size, top.size);
+    assert!((top.origin.y - moved.origin.y - px(120.)).abs() < px(1.));
+    fixture.update(|window, _| assert!(window.try_find("artist-dock-name").is_none()));
+
+    // Past the name's bottom edge, measured from the page's top.
+    let page_top = fixture.update(|window, _| window.find("artist-page").bounds().top());
+    wheel(&mut fixture, -f32::from(moved.bottom() - page_top + px(8.)));
+    fixture.update(|window, _| {
+        let account = window.find("account").bounds();
+        assert!(window.find("artist-dock-name").bounds().right() <= account.left());
+        assert!(window.find("artist-dock-portrait").visible());
+    });
+
+    wheel(&mut fixture, 2000.);
+    fixture.update(|window, _| assert!(window.try_find("artist-dock-name").is_none()));
+}
+
+#[test]
+fn new_artist_takes_the_pictures_colour_and_never_the_last_artists() {
+    let mut fixture = new_fixture(1280.);
+    let url = "https://fixtures.invalid/tint.png";
+    fixture.update(|_, cx| {
+        let pixels = image::RgbaImage::from_pixel(64, 64, image::Rgba([227, 154, 86, 255]));
+        services::AppServices::image_cache(cx).update(cx, |cache, _| {
+            cache.seed_artist_fixture(
+                url,
+                Arc::new(gpui_kit::RenderImage::new([image::Frame::new(pixels)])),
+            );
+        });
+    });
+    open_new_artist(&mut fixture, "blue", 3, Some(url));
+    let workspace = fixture.workspace.clone().expect("workspace fixture");
+    let surface = |fixture: &mut Fixture| {
+        let workspace = workspace.clone();
+        fixture.update(move |_, cx| {
+            let artist = workspace.upgrade().unwrap().read(cx).artist.clone();
+            artist.read(cx).page_palette(cx).surface
+        })
+    };
+    let plain = fixture.update(|_, cx| appearance::Appearance::palette(cx).surface);
+    fixture.wait_for(|window, _| window.try_find("artist-hero-photo").is_some());
+    let tinted = surface(&mut fixture);
+    assert_ne!(tinted, plain);
+    assert!(
+        tinted & 0xff > tinted >> 16,
+        "blue stays blue: {tinted:06x}"
+    );
+
+    open_new_artist(&mut fixture, "plain", 3, None);
+    assert_eq!(surface(&mut fixture), plain);
+    fixture.update(|window, _| {
+        assert!(window.try_find("artist-hero-photo").is_none());
+        assert!(window.try_find("artist-name").is_some());
+    });
+}
+
+#[test]
+fn new_lists_the_release_notes_in_the_account_menu_and_then_drops_the_dot() {
+    let mut fixture = new_fixture(1280.);
+    let label = |fixture: &mut Fixture| {
+        fixture.update(|window, _| window.find("account").label().map(str::to_owned))
+    };
+    assert_eq!(
+        label(&mut fixture).as_deref(),
+        Some("Account, see what’s new")
+    );
+    fixture.update(|window, _| assert!(window.try_find("sidebar-whats-new").is_none()));
+    fixture.update(|window, cx| window.click("account", cx));
+    fixture.update(|window, cx| window.click("account-whats-new", cx));
+    assert_eq!(fixture.route(), Route::WhatsNew);
+    assert_eq!(label(&mut fixture).as_deref(), Some("Account"));
+}
+
+#[test]
+fn new_heads_the_sidebar_playlists_with_a_link_and_a_new_button() {
+    let mut fixture = new_fixture(1280.);
+    fixture.update(|window, cx| window.click("nav-playlist", cx));
+    assert_eq!(fixture.route(), Route::Playlists);
+    fixture.update(|window, _| assert!(window.try_find("create-playlist-name").is_none()));
+    fixture.update(|window, cx| window.click("sidebar-new-playlist", cx));
+    fixture.update(|window, _| assert!(window.find("create-playlist-name").visible()));
+}
+
+#[test]
+fn only_new_with_its_own_title_bar_draws_window_controls() {
+    let controls = ["window-minimize", "window-maximize", "window-close"];
+    let drawn = |fixture: &mut Fixture| {
+        fixture.update(|window, _| {
+            controls
+                .iter()
+                .filter(|id| window.try_find(**id).is_some())
+                .count()
+        })
+    };
+    // Off Windows the controls are only drawn when a test asks for them.
+    if !cfg!(target_os = "windows") {
+        let mut fixture = new_fixture(1280.);
+        assert_eq!(drawn(&mut fixture), 0);
+    }
+    crate::app::title_bar::force(true);
+    let mut fixture = new_fixture(720.);
+    assert_eq!(drawn(&mut fixture), 3);
+    fixture.update(|window, _| {
+        let close = window.find("window-close").bounds();
+        assert_eq!(close.right(), window.viewport_size().width);
+        assert_eq!(close.top(), px(0.));
+        let account = window.find("account").bounds();
+        assert!(account.right() < window.find("window-minimize").bounds().left());
+        assert!(window.find("search-field").bounds().right() < account.left());
+        assert!(window.find("window-drag").visible());
+    });
+    open_new_artist(&mut fixture, "narrow", 10, None);
+    wheel(&mut fixture, -900.);
+    fixture.update(|window, _| {
+        let search = window.find("search-field").bounds();
+        let dock = window.find("artist-dock-portrait").bounds();
+        assert!(search.size.width >= px(150.), "{:?}", search.size.width);
+        assert!(search.right() < dock.left());
+        assert!(dock.right() < window.find("account").bounds().left());
+    });
+    fixture.update(|window, cx| appearance::Appearance::set_style(ThemeStyle::Classic, window, cx));
+    assert_eq!(drawn(&mut fixture), 0, "Classic keeps the system's bar");
+    crate::app::title_bar::force(false);
 }

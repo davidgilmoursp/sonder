@@ -130,6 +130,7 @@ pub(super) const DARK: CadencePalette = CadencePalette {
     accent_edge: 0xC9C5BE,
     accent_glyph: 0x171717,
     accent_text: 0xF5F3EF,
+    tinted: false,
 };
 
 pub(super) const LIGHT: CadencePalette = CadencePalette {
@@ -168,6 +169,7 @@ pub(super) const LIGHT: CadencePalette = CadencePalette {
     accent_edge: 0x171717,
     accent_glyph: 0xFFFFFF,
     accent_text: 0x171717,
+    tinted: false,
 };
 
 /// The colours of the materials, which the palette's flat roles cannot say.
@@ -177,6 +179,7 @@ struct Materials {
     primary_pressed: (u32, u32),
     primary_highlight: u32,
     primary_drop: u32,
+    /// Secondary fills are `0xRRGGBBAA`: see-through on a tinted page.
     secondary: (u32, u32),
     secondary_hover: (u32, u32),
     secondary_pressed: (u32, u32),
@@ -200,15 +203,33 @@ struct Materials {
 }
 
 fn materials(palette: CadencePalette) -> Materials {
+    let materials = appearance_materials(palette);
+    // On a dark page in an artist's colour, graphite would look like a hole:
+    // the buttons let the colour through. A light page's white suits it as is.
+    if palette.tinted && palette.dark {
+        Materials {
+            secondary: (0xFFFFFF26, 0xFFFFFF1A),
+            secondary_hover: (0xFFFFFF33, 0xFFFFFF26),
+            secondary_pressed: (0xFFFFFF17, 0xFFFFFF17),
+            secondary_highlight: 0xFFFFFF1F,
+            secondary_drop: 0x00000000,
+            ..materials
+        }
+    } else {
+        materials
+    }
+}
+
+fn appearance_materials(palette: CadencePalette) -> Materials {
     if palette.dark {
         Materials {
             primary_hover: (0xFFFFFF, 0xDAD7D0),
             primary_pressed: (0xD6D3CC, 0xCBC7C0),
             primary_highlight: 0xFFFFFFFF,
             primary_drop: 0x00000059,
-            secondary: (0x434348, 0x2B2B2F),
-            secondary_hover: (0x4E4E54, 0x333338),
-            secondary_pressed: (0x303034, 0x2B2B2F),
+            secondary: (0x434348FF, 0x2B2B2FFF),
+            secondary_hover: (0x4E4E54FF, 0x333338FF),
+            secondary_pressed: (0x303034FF, 0x2B2B2FFF),
             secondary_highlight: 0xFFFFFF2E,
             secondary_edge: 0x00000000,
             secondary_drop: 0x0000004D,
@@ -230,9 +251,9 @@ fn materials(palette: CadencePalette) -> Materials {
             primary_pressed: (0x252527, 0x1B1B1D),
             primary_highlight: 0xFFFFFF33,
             primary_drop: 0x0000002E,
-            secondary: (0xFFFFFF, 0xECE9E4),
-            secondary_hover: (0xFFFFFF, 0xF5F3EF),
-            secondary_pressed: (0xE8E5DF, 0xE6E3DD),
+            secondary: (0xFFFFFFFF, 0xECE9E4FF),
+            secondary_hover: (0xFFFFFFFF, 0xF5F3EFFF),
+            secondary_pressed: (0xE8E5DFFF, 0xE6E3DDFF),
             secondary_highlight: 0xFFFFFFFF,
             secondary_edge: 0x0000001A,
             secondary_drop: 0x00000014,
@@ -270,6 +291,11 @@ pub(super) fn row_hover(palette: CadencePalette) -> (Rgba, Rgba) {
 
 fn gradient(stops: (u32, u32)) -> Fill {
     vertical(rgb(stops.0), rgb(stops.1))
+}
+
+/// [`gradient`] for stops that carry their own alpha.
+fn glass(stops: (u32, u32)) -> Fill {
+    vertical(rgba(stops.0), rgba(stops.1))
 }
 
 /// The one pixel light along the top of a raised surface.
@@ -312,7 +338,7 @@ pub(super) fn primary<E: Styled>(element: E, palette: CadencePalette) -> E {
 /// The graphite (or white) gradient of every other button.
 pub(super) fn secondary<E: Styled>(element: E, palette: CadencePalette) -> E {
     element
-        .bg(gradient(materials(palette).secondary))
+        .bg(glass(materials(palette).secondary))
         .shadow(secondary_shadows(palette))
 }
 
@@ -403,8 +429,8 @@ pub(super) fn button<E: Styled + gpui_kit::StatefulInteractiveElement>(
     } else {
         (
             secondary(element, palette),
-            gradient(m.secondary_hover),
-            gradient(m.secondary_pressed),
+            glass(m.secondary_hover),
+            glass(m.secondary_pressed),
             secondary_shadows(palette),
             m.secondary_edge,
         )

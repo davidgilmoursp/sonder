@@ -1,0 +1,579 @@
+//! The head of New's artist page: the photo across the top of the card, the
+//! name, listeners and buttons on it, and the page in the photo's colour.
+//!
+//! It is ordinary content of the page's first list item, so it scrolls away
+//! with the page. Classic and Y2K keep their own header.
+
+use super::*;
+use gpui_kit::{ImageSource, ObjectFit, RenderImage};
+
+/// The header's height in the page, in rems, and how tall a wide window may
+/// make it, so a face is not cropped away.
+const HEIGHT: f32 = 28.25;
+const TALLEST: f32 = 37.5;
+/// A card this wide, in design pixels, starts to make the header taller.
+const GROWS_FROM: f32 = 1376. / 452.;
+/// How far the photo runs on under the Popular heading.
+const RUNS_ON: f32 = 4.25;
+/// The words' place in the header's bottom left corner, in rems.
+const INSET: f32 = 2.;
+const BOTTOM: f32 = 2.5;
+const ACTIONS: f32 = 3.;
+const ACTIONS_GAP: f32 = 1.375;
+const LISTENERS: f32 = 1.125;
+const LISTENERS_GAP: f32 = 0.75;
+/// The widest a name's line may be.
+const NAME_WIDEST: f32 = 26.875;
+/// How long the photo and colour take to fade in, once both are ready.
+const FADE_IN: Duration = Duration::from_millis(200);
+
+/// What the header knows about the artist's photo, and where it last stood.
+#[derive(Default)]
+pub(super) struct Hero {
+    /// The page card's width, measured.
+    pub card_width: Pixels,
+    height: Pixels,
+    /// When the photo and its colour came in, for the one fade.
+    ready_at: Option<std::time::Instant>,
+    /// The photo's height over its width.
+    aspect: f32,
+    /// The photo's main colour, unless the listener turned cover colours off.
+    colour: Option<u32>,
+    wash: Option<(u32, Arc<RenderImage>)>,
+}
+
+impl Hero {
+    /// Forgets the last artist's photo and colour.
+    pub(super) fn reset(&mut self) {
+        self.ready_at = None;
+        self.colour = None;
+        self.aspect = 0.;
+    }
+
+    fn fade(&self, cx: &App) -> f32 {
+        self.ready_at.map_or(0., |at| {
+            if cx.reduce_motion() {
+                1.
+            } else {
+                (at.elapsed().as_secs_f32() / FADE_IN.as_secs_f32()).min(1.)
+            }
+        })
+    }
+}
+
+/// The name's size in pixels at 100% zoom, and its one or two lines.
+///
+/// Short names are set largest. A longer one steps down until no word has to be
+/// broken and it fits two lines; past that the second line is cut short.
+fn fit_name(name: &str, width_at: impl Fn(&str, f32) -> f32, widest: f32) -> (f32, Vec<String>) {
+    let words: Vec<&str> = name.split_whitespace().collect();
+    let sizes: &[f32] = if name.chars().count() <= 10 {
+        &[96., 72., 56.]
+    } else {
+        &[72., 56.]
+    };
+    let wrap = |size: f32| {
+        let mut lines: Vec<String> = Vec::new();
+        for word in &words {
+            match lines.last_mut() {
+                Some(line) if width_at(&format!("{line} {word}"), size) <= widest => {
+                    line.push(' ');
+                    line.push_str(word);
+                }
+                _ => lines.push((*word).to_owned()),
+            }
+        }
+        lines
+    };
+    for &size in sizes {
+        let lines = wrap(size);
+        let most = if size > 72. { 1 } else { 2 };
+        if lines.len() <= most && words.iter().all(|word| width_at(word, size) <= widest) {
+            return (size, lines);
+        }
+    }
+    let mut lines = wrap(56.);
+    if lines.len() > 2 {
+        let rest = lines.split_off(1).join(" ");
+        lines.push(rest);
+    }
+    (56., lines)
+}
+
+impl ArtistPage {
+    fn picture_url(&self) -> Option<String> {
+        let artist = self.artist.as_ref()?;
+        artist
+            .picture_url
+            .clone()
+            .or_else(|| artist.artwork_url.clone())
+    }
+
+    /// The palette the page's content is drawn in: in New, taken towards the
+    /// artist's colour once the photo is in.
+    pub(in crate::app) fn page_palette(&self, cx: &App) -> CadencePalette {
+        let palette = appearance::Appearance::palette(cx);
+        match self.hero.colour {
+            Some(colour) if palette.new_look() => artist_art::tinted_palette(
+                palette,
+                artist_art::tint(colour, palette.dark),
+                self.hero.fade(cx),
+            ),
+            _ => palette,
+        }
+    }
+
+    /// Asks for the photo, learns its colour and sizes the header. Called while
+    /// the page renders, so it holds when the header is scrolled out of view.
+    pub(super) fn prepare_hero(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rem = window.rem_size();
+        let unit = |value: f32| Rems(value).to_pixels(rem);
+        let width = self.hero_width(window);
+        let tallest = unit(TALLEST).min(unit(HEIGHT).max(window.viewport_size().height * 0.62));
+        let height = (width / GROWS_FROM).max(unit(HEIGHT)).min(tallest);
+        if self.hero.height != height {
+            self.hero.height = height;
+            self.content_state.remeasure_items(0..1);
+        }
+
+        let colours = services::AppServices::preferences(cx).cover_gradient;
+        let url = self.picture_url();
+        let art = url.as_ref().and_then(|url| {
+            self.image_cache
+                .update(cx, |cache, cx| cache.artist_hero(url, window, cx))?
+                .ok()
+        });
+        match (url, art) {
+            (Some(url), Some(art)) => {
+                let size = art.photo.size(0);
+                self.hero.aspect = size.height.0 as f32 / size.width.0.max(1) as f32;
+                self.hero.colour = colours
+                    .then(|| {
+                        self.image_cache.update(cx, |cache, cx| {
+                            cache.cover_colour(&url, image_cache::ARTIST_HERO_SIDE, window, cx)
+                        })
+                    })
+                    .flatten();
+                self.hero
+                    .ready_at
+                    .get_or_insert_with(std::time::Instant::now);
+            }
+            // A picture pushed out of the cache is on its way back; the page
+            // keeps its colour meanwhile.
+            _ if self.hero.ready_at.is_some() => {}
+            _ => self.hero.reset(),
+        }
+        if self.hero.ready_at.is_some() && self.hero.fade(cx) < 1. {
+            window.request_animation_frame();
+        }
+
+        let palette = appearance::Appearance::palette(cx);
+        let wash = self.hero.colour.map_or(palette.surface_raised, |colour| {
+            artist_art::tint(colour, palette.dark).wash
+        });
+        if self
+            .hero
+            .wash
+            .as_ref()
+            .is_none_or(|(colour, _)| *colour != wash)
+            && let Some((_, old)) = self.hero.wash.replace((wash, artist_art::wash(wash)))
+        {
+            cx.drop_image(old, Some(window));
+        }
+        let palette = self.page_palette(cx);
+        self.track_list
+            .update(cx, |list, cx| list.set_palette(Some(palette), cx));
+    }
+
+    fn hero_width(&self, window: &Window) -> Pixels {
+        if self.hero.card_width > px(0.) {
+            self.hero.card_width
+        } else {
+            // Before the first measure.
+            (window.viewport_size().width - Rems(16.).to_pixels(window.rem_size())).max(px(320.))
+        }
+    }
+
+    /// Tells the toolbar whether the big name has left the view, which is when
+    /// it shows the small one.
+    pub(super) fn update_dock(&self, rem: Pixels, cx: &mut Context<Self>) {
+        if !appearance::Appearance::palette(cx).new_look() {
+            return;
+        }
+        let top = self.content_state.logical_scroll_top();
+        let name_bottom = self.hero.height
+            - Rems(BOTTOM + ACTIONS + ACTIONS_GAP + LISTENERS + LISTENERS_GAP).to_pixels(rem);
+        let gone = (self.releases.show_all && self.releases.shelves.is_some())
+            || top.item_ix > 0
+            || (self.hero.height > px(0.) && top.offset_in_item >= name_bottom);
+        self.header_motion
+            .update(cx, |header, cx| header.set_name_gone(gone, cx));
+    }
+
+    pub(super) fn hero(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let palette = self.page_palette(cx);
+        let rem = window.rem_size();
+        let unit = |value: f32| Rems(value).to_pixels(rem);
+        let zoom = rem / px(16.);
+        let width = self.hero_width(window);
+        let height = self.hero.height.max(unit(HEIGHT));
+        let header = div()
+            .id("artist-header")
+            .test_support()
+            .relative()
+            .w_full()
+            .h(height)
+            .flex_none()
+            .children(self.hero_picture(palette, width, height + unit(RUNS_ON), rem, cx));
+
+        let motion = self.header_motion.read(cx);
+        let name = motion.name.clone();
+        let listeners = motion.listeners.clone();
+        let listeners_loading = motion.listeners_loading;
+        let ink = if palette.dark {
+            0xFFFFFF
+        } else {
+            palette.text_primary
+        };
+
+        let widest = unit(NAME_WIDEST).min(width - unit(INSET * 2.));
+        let mut font = window.text_style().font();
+        font.weight = artist_header::name_weight();
+        let text_system = window.text_system().clone();
+        let width_at = |text: &str, size: f32| {
+            let run = gpui_kit::TextRun {
+                len: text.len(),
+                font: font.clone(),
+                color: gpui_kit::black(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            f32::from(
+                text_system
+                    .shape_line(
+                        SharedString::from(text.to_owned()),
+                        px(size) * zoom,
+                        &[run],
+                        None,
+                    )
+                    .width,
+            )
+        };
+        let (size, lines) = fit_name(&name, width_at, f32::from(widest));
+        let size = px(size) * zoom;
+        // Lines sit one size apart, in boxes tall enough that a descender is
+        // not cut off where a long line is.
+        let lead = size * 0.125;
+        let name = div()
+            .id("artist-name")
+            .test_support()
+            .flex()
+            .flex_col()
+            .items_start()
+            .max_w(widest)
+            .py(lead)
+            .text_size(size)
+            .line_height(size * 1.25)
+            .font_weight(artist_header::name_weight())
+            .text_color(rgb(ink))
+            .children(
+                lines
+                    .into_iter()
+                    .map(|line| div().max_w(widest).truncate().my(-lead).child(line)),
+            );
+
+        let listeners = div()
+            .id("artist-listeners")
+            .test_support()
+            .mt(unit(LISTENERS_GAP))
+            .h(unit(LISTENERS))
+            .text_size(px(15.) * zoom)
+            .line_height(unit(LISTENERS))
+            .text_color(rgb(ink))
+            .children(listeners.clone())
+            .when(listeners.is_none() && listeners_loading, |row| {
+                row.child(
+                    div()
+                        .mt(unit(0.15))
+                        .h(unit(0.8))
+                        .w(unit(11.))
+                        .rounded_md()
+                        .bg(rgb(palette.control)),
+                )
+            });
+
+        header
+            .child(
+                div()
+                    .absolute()
+                    .left(unit(INSET))
+                    .bottom(unit(BOTTOM))
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .child(name)
+                    .child(listeners)
+                    .child(
+                        div()
+                            .mt(unit(ACTIONS_GAP))
+                            .h(unit(ACTIONS))
+                            .children(self.play_actions(palette, cx)),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// The photo, the blurred strip that carries it to the left edge, the wash
+    /// the words stand on and the fade into the page, all as one layer.
+    fn hero_picture(
+        &self,
+        palette: CadencePalette,
+        width: Pixels,
+        height: Pixels,
+        rem: Pixels,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        let url = self.picture_url()?;
+        let fade = self.hero.fade(cx);
+        if fade <= 0. {
+            return None;
+        }
+        let aspect = self.hero.aspect.max(0.1);
+        // The header's own height, which the layer runs past.
+        let header = height - Rems(RUNS_ON).to_pixels(rem);
+        let mut photo_width = (width * 0.66).min(header * 1.75);
+        // The picture always fills the layer.
+        if photo_width * aspect < height {
+            photo_width = height / aspect;
+        }
+        let photo_height = photo_width * aspect;
+        let spare = width - photo_width;
+        // Wider than the card, it is cropped evenly; else it stands at the right.
+        let left = if spare < px(0.) { spare / 2. } else { spare };
+        let top = -(photo_height * 0.2).min(photo_height - height);
+        // Room for the words beside the photo is short in a narrow card, where
+        // the photo passes under them: the wash is stronger and wider there.
+        let narrow = left < width * 0.3;
+        // Pictures are drawn a little past the card's edge, so that a
+        // stretched one's outermost pixels do not show as a line.
+        let bleed = px(6.);
+
+        let part = |take_photo: bool| {
+            let cache = self.image_cache.clone();
+            let url = url.clone();
+            img(move |window: &mut Window, cx: &mut App| {
+                cache
+                    .update(cx, |cache, cx| cache.artist_hero(&url, window, cx))
+                    .map(|art| art.map(|art| if take_photo { art.photo } else { art.side }))
+            })
+            .absolute()
+            .top(top)
+            .h(photo_height)
+            .object_fit(ObjectFit::Fill)
+        };
+        let wash = self.hero.wash.as_ref().map(|(_, wash)| {
+            let across = width * if narrow { 0.85 } else { 0.62 };
+            let wash = || {
+                img(ImageSource::Render(wash.clone()))
+                    .absolute()
+                    .left(-bleed)
+                    .top(-bleed)
+                    .w(across + bleed)
+                    .h(height + bleed)
+                    .object_fit(ObjectFit::Fill)
+            };
+            div()
+                .absolute()
+                .inset_0()
+                .child(wash())
+                .when(narrow, |layer| layer.child(wash()))
+        });
+        Some(
+            div()
+                .id("artist-backdrop")
+                .test_support()
+                .absolute()
+                .top_0()
+                .left_0()
+                .w(width)
+                .h(height)
+                .overflow_hidden()
+                .opacity(fade)
+                .when(left > px(0.), |layer| {
+                    // It reaches under the photo, so no seam opens between them.
+                    layer.child(part(false).left(-bleed).w(left + bleed + px(2.)))
+                })
+                .child(
+                    div()
+                        .id("artist-hero-photo")
+                        .test_support()
+                        .absolute()
+                        .left(left)
+                        .top_0()
+                        .w(photo_width)
+                        .h_full()
+                        .child(part(true).left_0().w(photo_width)),
+                )
+                .children(wash)
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .top(height * 0.42)
+                        .bottom_0()
+                        .bg(gpui_kit::linear_gradient(
+                            180.,
+                            gpui_kit::linear_color_stop(rgb(palette.surface).opacity(0.), 0.),
+                            gpui_kit::linear_color_stop(rgb(palette.surface), 0.948),
+                        )),
+                )
+                // An unrounded fill over the last pixels, which the gradient
+                // can leave a shade off.
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .h(px(2.))
+                        .bg(rgb(palette.surface)),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// Play and Shuffle. Held in place but off while the songs load; gone when
+    /// there are none.
+    fn play_actions(&self, palette: CadencePalette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let loading = self.tracks.is_empty() && !self.loaded;
+        if self.tracks.is_empty() && !loading {
+            return None;
+        }
+        let action = |id: &'static str, label: &'static str, is_primary: bool| {
+            let shape = |button: gpui_kit::Stateful<gpui_kit::Div>| {
+                button
+                    .h(Rems(ACTIONS))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .map(|button| {
+                        if is_primary {
+                            button.px_6().gap(Rems(0.4375))
+                        } else {
+                            button.w(Rems(ACTIONS))
+                        }
+                    })
+            };
+            let ink = if is_primary {
+                palette.on_accent
+            } else {
+                palette.text_primary
+            };
+            let glyph = if is_primary {
+                CadenceIcon::Play
+            } else {
+                CadenceIcon::Shuffle
+            };
+            let face = |button: gpui_kit::Stateful<gpui_kit::Div>| {
+                button
+                    .text_color(rgb(ink))
+                    .text_size(Rems(0.9375))
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .child(components::icon(glyph, tokens::CONTROL_ICON, ink))
+                    .when(is_primary, |button| button.child("Play"))
+            };
+            if loading {
+                let button = shape(div().id(id))
+                    .role(gpui_kit::Role::Button)
+                    // GPUI has no disabled state to report, so the name says it.
+                    .aria_label(format!("{label}, unavailable"));
+                let button = if is_primary {
+                    new_look::primary(button, palette)
+                } else {
+                    new_look::secondary(button, palette)
+                };
+                face(button).test_support()
+            } else {
+                let button = new_look::button(
+                    shape(components::filled_button(palette, id)),
+                    palette,
+                    is_primary,
+                )
+                .aria_label(label)
+                .tooltip(move |window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(label).build(window, cx)
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.play_popular(!is_primary, cx);
+                }));
+                face(button).test_support()
+            }
+        };
+        let play = action("artist-play", "Play popular songs", true);
+        let shuffle = action("artist-shuffle", "Shuffle popular songs", false);
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .when(loading, |row| row.opacity(0.45))
+                .child(play)
+                .child(shuffle)
+                .into_any_element(),
+        )
+    }
+
+    /// Plays the artist's popular songs, all that loaded and not only the rows
+    /// showing: from the first, or shuffled from a random one.
+    fn play_popular(&mut self, shuffled: bool, cx: &mut Context<Self>) {
+        if self.tracks.is_empty() {
+            return;
+        }
+        let mut tracks = self.tracks.to_vec();
+        services::AppServices::player(cx).update(cx, |player, cx| {
+            if shuffled {
+                if !player.shuffle() {
+                    player.toggle_shuffle(cx);
+                }
+                // Shuffle picks only from the songs after the one playing, so
+                // the random first song is turned to the front: none is left out.
+                let start = fastrand::usize(..tracks.len());
+                tracks.rotate_left(start);
+            }
+            player.play_context(tracks, 0, cx);
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every letter half as wide as the type is tall.
+    fn wide(text: &str, size: f32) -> f32 {
+        text.chars().count() as f32 * size * 0.55
+    }
+
+    #[test]
+    fn a_name_steps_down_until_no_word_breaks_and_two_lines_hold_it() {
+        let fit = |name: &str| fit_name(name, wide, 430.);
+        assert_eq!(fit("glaive"), (96., vec!["glaive".into()]));
+        // Ten letters that are too wide for one large line step down.
+        assert_eq!(fit("The Weeknd"), (72., vec!["The Weeknd".into()]));
+        assert_eq!(
+            fit("Pierce The Veil"),
+            (72., vec!["Pierce The".into(), "Veil".into()])
+        );
+        // One long word is set smaller, not broken.
+        assert_eq!(fit("Sweetnighters"), (56., vec!["Sweetnighters".into()]));
+        let (size, lines) = fit("Godspeed You Black Emperor And The Silver Mountain");
+        assert_eq!(size, 56.);
+        assert_eq!(lines.len(), 2);
+        assert!(lines[1].ends_with("Mountain"), "{lines:?}");
+        assert_eq!(fit("").1, Vec::<String>::new());
+    }
+}

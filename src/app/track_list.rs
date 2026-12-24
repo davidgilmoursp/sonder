@@ -36,6 +36,8 @@ pub(super) struct TrackList {
     queue_mode: bool,
     /// The queue standing in its own card, where the columns are tighter.
     narrow_queue: bool,
+    /// The colours of a page that has its own, such as an artist's.
+    palette: Option<CadencePalette>,
     /// Liked Songs, playlists and local files stay plain unless the listener
     /// turns on stripes for their own lists.
     plain_rows: bool,
@@ -83,6 +85,7 @@ impl TrackList {
             inline_rows: false,
             queue_mode: false,
             narrow_queue: false,
+            palette: None,
             plain_rows: false,
             hide_header: false,
             plays_column: false,
@@ -108,6 +111,19 @@ impl TrackList {
         self.queue_mode = true;
         self.hide_header = true;
         self
+    }
+
+    fn row_palette(&self, cx: &App) -> CadencePalette {
+        self.palette
+            .unwrap_or_else(|| appearance::Appearance::palette(cx))
+    }
+
+    /// Draws the rows in the page's own colours.
+    pub(super) fn set_palette(&mut self, palette: Option<CadencePalette>, cx: &mut Context<Self>) {
+        if self.palette != palette {
+            self.palette = palette;
+            cx.notify();
+        }
     }
 
     /// Follows where the queue is drawn: in its own card, or as the wider
@@ -343,7 +359,7 @@ impl TrackList {
             self.tracks.get(index).cloned()
         };
         let Some(track) = track else {
-            let palette = appearance::Appearance::palette(cx);
+            let palette = self.row_palette(cx);
             let unavailable = self
                 .playlist_tracks
                 .as_ref()
@@ -369,7 +385,7 @@ impl TrackList {
                 .child(format!("{}   Unavailable track", index + 1))
                 .into_any_element();
         };
-        let palette = appearance::Appearance::palette(cx);
+        let palette = self.row_palette(cx);
         let is_current_track = self.player.read(cx).is_current_track(&track);
         let menu_open = self
             .menu_open

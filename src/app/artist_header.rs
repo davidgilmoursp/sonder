@@ -34,18 +34,12 @@ const NAME_LEAD: f32 = 0.25;
 /// The line for monthly listeners under the name. Always kept free, so the
 /// name does not move when the count arrives.
 const LISTENERS_ROW: f32 = 1.75;
-/// How far New lifts the name and the listeners line, to make room under them
-/// for Play and Shuffle.
-const ACTIONS_LIFT: f32 = 3.;
-/// Where New's Play and Shuffle start, down from the top of the page: their
-/// bottom edge sits half a rem above the portrait's.
-pub(super) const ACTIONS_TOP: Rems = Rems(15.);
-/// How tall those two buttons are.
-pub(super) const ACTIONS_HEIGHT: Rems = Rems(3.);
+/// How long New's small name takes to fade in at the top, and out again.
+const DOCK_FADE: f32 = 0.12;
 
 /// How heavy the artist's name is set.
 #[cfg(not(test))]
-fn name_weight() -> gpui_kit::FontWeight {
+pub(super) fn name_weight() -> gpui_kit::FontWeight {
     gpui_kit::FontWeight::SEMIBOLD
 }
 
@@ -55,7 +49,7 @@ pub(super) static PREVIEW_WEIGHT: std::sync::atomic::AtomicU16 =
     std::sync::atomic::AtomicU16::new(0);
 
 #[cfg(test)]
-fn name_weight() -> gpui_kit::FontWeight {
+pub(super) fn name_weight() -> gpui_kit::FontWeight {
     match PREVIEW_WEIGHT.load(std::sync::atomic::Ordering::Relaxed) {
         500 => gpui_kit::FontWeight::MEDIUM,
         700 => gpui_kit::FontWeight::BOLD,
@@ -123,22 +117,22 @@ impl ArtistHeader {
         self.current
     }
 
-    /// How visible the big picture and name still are, 0 to 1.
-    pub fn identity_opacity(&self) -> f32 {
-        1. - smoothstep(0.25, 0.75, self.current)
+    /// New's page scrolls its own big name; the toolbar shows the small one
+    /// once that has left the view.
+    pub fn set_name_gone(&mut self, gone: bool, cx: &mut Context<Self>) {
+        let target = f32::from(u8::from(gone));
+        if self.target != target {
+            self.target = target;
+            self.previous = Instant::now();
+            cx.notify();
+        }
     }
 
     /// The small picture and name as New's toolbar draws them, beside the
-    /// account. Nothing until the page has mostly scrolled.
-    pub fn frame_dock(
-        &self,
-        palette: CadencePalette,
-        width: Rems,
-        window: &Window,
-        cx: &App,
-    ) -> Option<AnyElement> {
-        let grown = dock_growth(self.current, cx.reduce_motion());
-        if grown <= 0. {
+    /// account. It takes the room to the left of the account button.
+    pub fn frame_dock(&self, palette: CadencePalette, window: &Window) -> Option<AnyElement> {
+        let shown = self.current;
+        if shown <= 0. {
             return None;
         }
         let rem = window.rem_size();
@@ -149,22 +143,20 @@ impl ArtistHeader {
                     dock.occlude()
                 })
                 // Left of the account: its 40px and a gap.
+                .left_0()
                 .right(Rems(3.5))
                 .top(Rems(0.25))
-                .w(width)
                 .h(Rems(2.))
                 .flex()
                 .items_center()
                 .justify_end()
                 .gap(Rems(0.625))
-                .opacity(grown)
+                .opacity(shown)
                 .child(
                     div()
                         .id("artist-dock-portrait")
                         .test_support()
                         .flex_none()
-                        .relative()
-                        .left(Rems(-0.75 * (1. - grown)))
                         .child(self.dock_portrait(palette)),
                 )
                 .child(
@@ -221,6 +213,23 @@ impl ArtistHeader {
     }
 }
 
+impl ArtistHeader {
+    /// New's fade: straight there at a steady rate. Returns whether another
+    /// frame is needed.
+    fn fade(&mut self, now: Instant, reduce_motion: bool) -> bool {
+        let step = now.duration_since(self.previous).as_secs_f32().min(0.04) / DOCK_FADE;
+        self.current = if reduce_motion {
+            self.target
+        } else if self.target > self.current {
+            (self.current + step).min(self.target)
+        } else {
+            (self.current - step).max(self.target)
+        };
+        self.previous = now;
+        self.current != self.target
+    }
+}
+
 /// How far the dock has grown at progress `p`. It grows out once the page has
 /// mostly scrolled; reduced motion shows it whole instead of growing it.
 fn dock_growth(p: f32, reduce_motion: bool) -> f32 {
@@ -239,8 +248,12 @@ fn smoothstep(from: f32, to: f32, value: f32) -> f32 {
 impl Render for ArtistHeader {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let reduce_motion = cx.reduce_motion();
-        let moving = self.advance(Instant::now(), reduce_motion);
         let palette = appearance::Appearance::palette(cx);
+        let moving = if palette.new_look() {
+            self.fade(Instant::now(), reduce_motion)
+        } else {
+            self.advance(Instant::now(), reduce_motion)
+        };
         // New's toolbar draws the dock, and has to hear of the last step too.
         let unheard = palette.new_look() && self.drawn != self.current;
         self.drawn = self.current;
@@ -248,13 +261,12 @@ impl Render for ArtistHeader {
             let view = cx.entity_id();
             window.on_next_frame(move |_, cx| cx.notify(view));
         }
+        // New's page holds its own identity, and its toolbar draws the dock.
+        if palette.new_look() {
+            return div();
+        }
         let p = self.current;
-        // New's toolbar is not over the page, so the dock is drawn there.
-        let grown = if palette.new_look() {
-            0.
-        } else {
-            dock_growth(p, reduce_motion)
-        };
+        let grown = dock_growth(p, reduce_motion);
         let rem = window.rem_size();
         let unit = |value: f32| Rems(value).to_pixels(rem);
         let hero_width = (self.viewport_width - NAME_LEFT.to_pixels(rem) - unit(2.))
@@ -266,30 +278,20 @@ impl Render for ArtistHeader {
         ));
         let x = end.origin.x - self.origin.x;
         let y = end.origin.y - self.origin.y;
-        // The page starts lower in New by the toolbar it no longer runs under.
-        let lift = tokens::TOOLBAR_HEIGHT.0 - components::toolbar_overlap(palette).0;
         // The large identity is part of the page: it scrolls up with it and
         // fades out as the dock takes over.
         let hero_scroll = unit(self.scrolled);
-        let hero_opacity = self.identity_opacity();
-        let actions_lift = if palette.new_look() { ACTIONS_LIFT } else { 0. };
+        let hero_opacity = 1. - smoothstep(0.25, 0.75, p);
         let name_width = (end.size.width - unit(2.5)).max(unit(1.));
-        let mut header =
+        let mut header = div().absolute().inset_0().size_full().child(
             div()
                 .absolute()
-                .inset_0()
-                .size_full()
-                .when(!palette.new_look(), |header| {
-                    header.child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .right_0()
-                            .h(tokens::TOOLBAR_HEIGHT)
-                            .bg(rgb(palette.surface).opacity(((p - 0.5) * 2.).clamp(0., 1.))),
-                    )
-                });
+                .top_0()
+                .left_0()
+                .right_0()
+                .h(tokens::TOOLBAR_HEIGHT)
+                .bg(rgb(palette.surface).opacity(((p - 0.5) * 2.).clamp(0., 1.))),
+        );
         if hero_opacity > 0. {
             header = header
                 .child(
@@ -298,7 +300,7 @@ impl Render for ArtistHeader {
                         .test_support()
                         .absolute()
                         .left(unit(2.))
-                        .top(unit(8. - lift) - hero_scroll)
+                        .top(unit(8.) - hero_scroll)
                         .opacity(hero_opacity)
                         .child(
                             div()
@@ -323,12 +325,8 @@ impl Render for ArtistHeader {
                         .absolute()
                         .left(NAME_LEFT.to_pixels(rem))
                         .top(
-                            unit(
-                                4. - lift + tokens::ARTIST_ARTWORK.size.0
-                                    - NAME_LEAD
-                                    - LISTENERS_ROW
-                                    - actions_lift,
-                            ) - hero_scroll,
+                            unit(4. + tokens::ARTIST_ARTWORK.size.0 - NAME_LEAD - LISTENERS_ROW)
+                                - hero_scroll,
                         )
                         .opacity(hero_opacity)
                         .w(hero_width)
@@ -351,11 +349,8 @@ impl Render for ArtistHeader {
                         .absolute()
                         .left(NAME_LEFT.to_pixels(rem))
                         .top(
-                            unit(
-                                4. - lift + tokens::ARTIST_ARTWORK.size.0 + 2.75
-                                    - LISTENERS_ROW
-                                    - actions_lift,
-                            ) - hero_scroll,
+                            unit(4. + tokens::ARTIST_ARTWORK.size.0 + 2.75 - LISTENERS_ROW)
+                                - hero_scroll,
                         )
                         .opacity(hero_opacity)
                         .text_size(px(15.) * (rem / px(16.)))

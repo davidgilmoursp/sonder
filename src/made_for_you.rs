@@ -716,6 +716,7 @@ pub(crate) async fn session_artist(
     let total = u32::try_from(albums.len()).unwrap_or(u32::MAX);
     Ok((
         crate::model::Artist {
+            picture_url: None,
             provider: crate::model::Provider::Spotify,
             source_id: source_id.to_owned(),
             spotify_uri: Some(format!("spotify:artist:{source_id}")),

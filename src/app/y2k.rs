@@ -85,6 +85,7 @@ pub(super) const LIGHT: CadencePalette = CadencePalette {
     accent_edge: 0x0081B4,
     accent_glyph: 0x002F47,
     accent_text: 0x006788,
+    tinted: false,
 };
 
 pub(super) const DARK: CadencePalette = CadencePalette {
@@ -122,6 +123,7 @@ pub(super) const DARK: CadencePalette = CadencePalette {
     accent_edge: 0x0081B4,
     accent_glyph: 0x002F47,
     accent_text: 0x60C6E7,
+    tinted: false,
 };
 
 /// The colours of the materials, which have no Classic counterpart. All but the

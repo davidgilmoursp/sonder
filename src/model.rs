@@ -68,6 +68,10 @@ pub struct Artist {
     pub spotify_uri: Option<String>,
     pub name: SharedString,
     pub artwork_url: Option<String>,
+    /// The largest picture Spotify gives, for the head of the artist's own
+    /// page. Only that page asks for it.
+    #[serde(default)]
+    pub picture_url: Option<String>,
     /// Spotify's genre tags, when it still sends them. Often empty.
     #[serde(default)]
     pub genres: Vec<String>,

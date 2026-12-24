@@ -1458,7 +1458,9 @@ impl Spotify {
             },
             self.artist_albums_request(artist_id.as_ref(), 0),
         )?;
+        let picture_url = largest_artwork_url(&artist.images);
         let mut artist = convert_artist(artist);
+        artist.picture_url = picture_url;
         if artist.artwork_url.is_none() {
             artist.artwork_url = albums
                 .albums
@@ -1960,6 +1962,7 @@ fn convert_artist(artist: FullArtist) -> Artist {
         spotify_uri: Some(artist.id.uri()),
         name: artist.name.into(),
         artwork_url: artwork_url(&artist.images),
+        picture_url: None,
         // Spotify may stop sending genres; the page hides the chips when empty.
         #[allow(deprecated)]
         genres: artist.genres,
@@ -2025,6 +2028,14 @@ fn artwork_url(images: &[Image]) -> Option<String> {
                 .map(|(image, _)| image)
         })
         .or_else(|| images.iter().find(|image| image_size(image).is_none()))
+        .map(|image| image.url.clone())
+}
+
+/// The biggest of `images`, where [`artwork_url`] picks one sized for a list.
+fn largest_artwork_url(images: &[Image]) -> Option<String> {
+    images
+        .iter()
+        .max_by_key(|image| image.width.or(image.height))
         .map(|image| image.url.clone())
 }
 
@@ -2504,6 +2515,7 @@ mod tests {
             socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
         });
         let artist = Artist {
+            picture_url: None,
             genres: Vec::new(),
             provider: Provider::Spotify,
             source_id: "artist".into(),
@@ -2554,6 +2566,7 @@ mod tests {
             }
         });
         let artist = Artist {
+            picture_url: None,
             genres: Vec::new(),
             provider: Provider::Spotify,
             source_id: "artist".into(),

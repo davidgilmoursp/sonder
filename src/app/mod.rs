@@ -101,7 +101,7 @@ const BLOCKING_SCRIM: gpui_kit::Hsla = gpui_kit::Hsla {
     a: 0.6,
 };
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct CadencePalette {
     /// The look these colours belong to, and whether it is the dark one.
     style: ThemeStyle,
@@ -139,6 +139,9 @@ struct CadencePalette {
     accent_glyph: u32,
     /// Words that mark what is playing, chosen or liked.
     accent_text: u32,
+    /// The page carries an artist's colour, so what would be graphite on it is
+    /// a veil over the colour instead.
+    tinted: bool,
 }
 
 impl CadencePalette {
@@ -177,6 +180,7 @@ impl CadencePalette {
         accent_edge: 0x171717,
         accent_glyph: 0xFFFFFF,
         accent_text: 0x171717,
+        tinted: false,
     };
 
     const DARK: Self = Self {
@@ -214,6 +218,7 @@ impl CadencePalette {
         accent_edge: 0xF5F3EF,
         accent_glyph: 0x171717,
         accent_text: 0xF5F3EF,
+        tinted: false,
     };
 }
 
@@ -444,6 +449,7 @@ type BackendEvents = crate::backend::EventReceiver;
 
 mod actions;
 mod appearance;
+mod artist_art;
 pub(crate) mod artist_header;
 mod assets;
 mod bootstrap;

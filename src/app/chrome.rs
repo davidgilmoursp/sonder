@@ -265,6 +265,7 @@ impl Toolbar {
         self.suggestion_query = "Song".into();
         self.live = LiveResult::pick(model::CatalogSearchResults {
             artists: vec![model::Artist {
+                picture_url: None,
                 genres: Vec::new(),
                 provider: model::Provider::Spotify,
                 source_id: "artist".into(),
@@ -1283,8 +1284,12 @@ impl Render for Toolbar {
                     .when(self.route == Route::Artist, |group| {
                         group.flex_1().min_w_0()
                     })
-                    // The search bar gives way first to the window controls.
+                    // The search bar gives way first to the window controls,
+                    // down to a width the docked name has to make way for.
                     .when(own_controls, |group| group.min_w_0())
+                    .when(own_controls && self.route == Route::Artist, |group| {
+                        group.min_w(Rems(13.5))
+                    })
                     // New keeps the arrow's place on every page, so the search
                     // bar never moves.
                     .when(palette.new_look(), |group| {
@@ -1335,7 +1340,18 @@ impl Render for Toolbar {
                 div()
                     .relative()
                     .when(self.route == Route::Artist, |anchor| {
-                        anchor.ml(artist_dock_width + Rems(3.25)).flex_none()
+                        let room = artist_dock_width + Rems(3.25);
+                        if own_controls {
+                            // As wide as the margin below and the button, and
+                            // narrower when the row has no room for that.
+                            anchor
+                                .flex()
+                                .justify_end()
+                                .flex_basis(room + Rems(2.5))
+                                .min_w(Rems(5.5))
+                        } else {
+                            anchor.ml(room).flex_none()
+                        }
                     })
                     // New's page stops under the toolbar, so the toolbar draws
                     // the artist's docked name itself.
@@ -1344,12 +1360,23 @@ impl Render for Toolbar {
                             .as_ref()
                             .filter(|_| self.route == Route::Artist && palette.new_look()),
                         |anchor, header| {
-                            anchor.children(header.read(cx).frame_dock(
-                                palette,
-                                artist_dock_width,
-                                window,
-                                cx,
-                            ))
+                            // Without the margin, the anchor is the dock's
+                            // room too; with it, the dock reaches into it.
+                            let dock = header.read(cx).frame_dock(palette, window);
+                            anchor.children(dock.map(|dock| {
+                                if own_controls {
+                                    dock
+                                } else {
+                                    div()
+                                        .absolute()
+                                        .top_0()
+                                        .right_0()
+                                        .w(artist_dock_width + Rems(3.5))
+                                        .h_full()
+                                        .child(dock)
+                                        .into_any_element()
+                                }
+                            }))
                         },
                     )
                     .when(

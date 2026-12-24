@@ -212,6 +212,7 @@ fn parse(body: &Value) -> Result<CatalogSearchResults> {
             let data = item.get("data")?;
             let uri = data.get("uri")?.as_str()?;
             Some(Artist {
+                picture_url: None,
                 provider: Provider::Spotify,
                 source_id: id_of(uri)?,
                 spotify_uri: Some(uri.to_owned()),

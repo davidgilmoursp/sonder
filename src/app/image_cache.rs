@@ -322,6 +322,71 @@ impl BoundedImageCache {
         self.start(&key, 512, task, window, cx);
         None
     }
+    /// The two pictures New's artist page is made of: the photo with its left
+    /// edge softened, and the strip that carries it on. Made once per artist on
+    /// a background thread; nothing until both are ready.
+    pub(super) fn artist_hero(
+        &mut self,
+        url: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Result<ArtistHero, ImageCacheError>> {
+        let photo = Resource::Embedded(format!("__sonder_artist_photo__:{url}").into());
+        let side = Resource::Embedded(format!("__sonder_artist_side__:{url}").into());
+        let ready = |cache: &mut Self, key: &Resource, window: &mut Window, cx: &mut App| {
+            if let Some(entry) = cache.items.get_mut(key)
+                && entry.request.is_some()
+            {
+                let view = window.current_view();
+                if !entry.waiters.contains(&view) {
+                    entry.waiters.push(view);
+                }
+            }
+            cache.cached(key, window, cx)
+        };
+        if self.items.contains_key(&photo) && self.items.contains_key(&side) {
+            let photo = ready(self, &photo, window, cx);
+            let side = ready(self, &side, window, cx);
+            return match (photo?, side?) {
+                (Ok(photo), Ok(side)) => Some(Ok(ArtistHero { photo, side })),
+                (Err(error), _) | (_, Err(error)) => Some(Err(error)),
+            };
+        }
+        let source = match self.load_sized(
+            &Resource::Uri(url.to_owned().into()),
+            ARTIST_HERO_SIDE,
+            window,
+            cx,
+        )? {
+            Ok(image) => image,
+            Err(error) => return Some(Err(error)),
+        };
+        self.misses += 1;
+        self.evict_to_budget(2, window, cx);
+        let workers = self.workers.clone();
+        let art = cx
+            .background_executor()
+            .spawn(async move {
+                let _permit = workers.acquire_owned().await.map_err(artwork_error)?;
+                hero_images(&source)
+            })
+            .shared();
+        for (key, take_photo) in [(photo, true), (side, false)] {
+            let art = art.clone();
+            let task = cx
+                .background_executor()
+                .spawn(async move {
+                    let art = art.await?;
+                    Ok(DecodedArtwork {
+                        image: if take_photo { art.photo } else { art.side },
+                        source: None,
+                    })
+                })
+                .shared();
+            self.start(&key, ARTIST_HERO_SIDE, task, window, cx);
+        }
+        None
+    }
     fn cached(
         &mut self,
         resource: &Resource,
@@ -614,6 +679,35 @@ fn decode_artwork(bytes: &[u8], side: u32) -> Result<Arc<RenderImage>, ImageCach
         pixel.0.swap(0, 2);
     }
     Ok(Arc::new(RenderImage::new([image::Frame::new(pixels)])))
+}
+
+/// The longest side an artist's photo is decoded at for New's page. Spotify's
+/// largest is 640.
+pub(super) const ARTIST_HERO_SIDE: u32 = 768;
+
+/// What New's artist page draws: see [`artist_art::hero_art`].
+#[derive(Clone)]
+pub(super) struct ArtistHero {
+    pub photo: Arc<RenderImage>,
+    pub side: Arc<RenderImage>,
+}
+
+fn hero_images(source: &RenderImage) -> Result<ArtistHero, ImageCacheError> {
+    let invalid = || artwork_error(anyhow::anyhow!("invalid artist image"));
+    let size = source.size(0);
+    let pixels = image::RgbaImage::from_raw(
+        u32::try_from(size.width.0).map_err(|_| invalid())?,
+        u32::try_from(size.height.0).map_err(|_| invalid())?,
+        source.as_bytes(0).ok_or_else(invalid)?.to_vec(),
+    )
+    .ok_or_else(invalid)?;
+    // The channels stay BGRA throughout, as GPUI holds them.
+    let art = super::artist_art::hero_art(&pixels).ok_or_else(invalid)?;
+    let image = |pixels| Arc::new(RenderImage::new([image::Frame::new(pixels)]));
+    Ok(ArtistHero {
+        photo: image(art.photo),
+        side: image(art.side),
+    })
 }
 
 /// Work runs on the background executor, never in layout or paint. At most
