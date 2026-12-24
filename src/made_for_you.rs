@@ -713,10 +713,12 @@ pub(crate) async fn session_artist(
     let artwork_url = cover_url(&artist.portraits)
         .or_else(|| cover_url(&artist.portrait_group))
         .or_else(|| albums.iter().find_map(|album| album.artwork_url.clone()));
+    let picture_url =
+        largest_cover_url(&artist.portraits).or_else(|| largest_cover_url(&artist.portrait_group));
     let total = u32::try_from(albums.len()).unwrap_or(u32::MAX);
     Ok((
         crate::model::Artist {
-            picture_url: None,
+            picture_url,
             provider: crate::model::Provider::Spotify,
             source_id: source_id.to_owned(),
             spotify_uri: Some(format!("spotify:artist:{source_id}")),
@@ -803,6 +805,14 @@ pub(crate) async fn session_new_releases(
     });
     albums.truncate(crate::model::NEW_RELEASE_LIMIT);
     Ok(albums)
+}
+
+/// The widest of a picture's sizes, for the head of an artist's page.
+fn largest_cover_url(covers: &librespot::metadata::image::Images) -> Option<String> {
+    covers
+        .iter()
+        .max_by_key(|image| image.width)
+        .map(|image| format!("https://i.scdn.co/image/{}", image.id))
 }
 
 /// A cover close to 300 pixels wide, as the Web API path picks.

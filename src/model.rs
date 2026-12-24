@@ -413,6 +413,8 @@ pub type TrackPlays = std::sync::Arc<std::collections::HashMap<String, u64>>;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ArtistOverview {
     pub monthly_listeners: Option<u64>,
+    /// Spotify's wide picture for the head of the page, when the artist has one.
+    pub banner_url: Option<String>,
     pub plays: TrackPlays,
     pub releases: Option<ArtistReleases>,
 }

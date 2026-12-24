@@ -8824,6 +8824,105 @@ fn new_artist_takes_the_pictures_colour_and_never_the_last_artists() {
     });
 }
 
+/// Opens an artist whose square photo is cached, and answers the page but not
+/// yet the overview, which says whether there is a banner.
+fn open_artist_awaiting_overview(
+    fixture: &mut Fixture,
+    id: &str,
+    photo: &str,
+) -> crate::backend::Reply<model::ArtistOverview> {
+    let workspace = fixture.workspace.clone().expect("workspace fixture");
+    fixture.update(|_, cx| {
+        cx.set_reduce_motion(true);
+        workspace.upgrade().unwrap().update(cx, |workspace, cx| {
+            workspace.open_artist(artist_ref("Artist", id), Route::LikedSongs, cx);
+        });
+    });
+    let (mut overview, mut page) = (None, None);
+    while let Ok(command) = fixture.backend.commands.try_recv() {
+        match command {
+            BackendCommand::LoadArtistListeners { respond, .. } => overview = Some(respond),
+            BackendCommand::LoadArtist { respond, .. } => page = Some(respond),
+            _ => {}
+        }
+    }
+    page.expect("the artist is asked for")
+        .send(Ok((
+            model::Artist {
+                picture_url: Some(photo.into()),
+                genres: Vec::new(),
+                provider: model::Provider::Spotify,
+                source_id: id.into(),
+                spotify_uri: None,
+                name: "Artist".into(),
+                artwork_url: None,
+            },
+            vec![track(0)],
+            Vec::new().into(),
+        )))
+        .unwrap();
+    fixture.update(|_, _| {});
+    fixture.update(|_, _| {});
+    overview.expect("the overview is asked for")
+}
+
+#[test]
+fn a_banner_covers_the_artist_page_and_the_square_photo_never_flashes_first() {
+    crate::backend::KEEP_LISTENER_REQUESTS.with(|keep| keep.set(true));
+    let mut fixture = new_fixture(1280.);
+    let photo = "https://fixtures.invalid/square.png";
+    let banner = "https://fixtures.invalid/banner.png";
+    fixture.update(|_, cx| {
+        let cache = services::AppServices::image_cache(cx);
+        cache.update(cx, |cache, _| {
+            for (url, width, height) in [(photo, 640, 640), (banner, 1792, 768)] {
+                let pixels =
+                    image::RgbaImage::from_pixel(width, height, image::Rgba([200, 90, 40, 255]));
+                cache.seed_artist_fixture(
+                    url,
+                    Arc::new(gpui_kit::RenderImage::new([image::Frame::new(pixels)])),
+                );
+            }
+        });
+    });
+    let drawn = |fixture: &mut Fixture| {
+        fixture.update(|window, _| {
+            window.try_find("artist-hero-photo").map(|picture| {
+                (
+                    picture.bounds().size.width,
+                    window.find("artist-backdrop").bounds().size.width,
+                )
+            })
+        })
+    };
+    let answer = |fixture: &mut Fixture, id: &str, banner_url: Option<&str>| {
+        let overview = open_artist_awaiting_overview(fixture, id, photo);
+        assert!(
+            drawn(fixture).is_none(),
+            "nothing until the banner is known"
+        );
+        overview
+            .send(Ok(model::ArtistOverview {
+                banner_url: banner_url.map(str::to_owned),
+                ..Default::default()
+            }))
+            .unwrap();
+        fixture.wait_for(|window, _| window.try_find("artist-hero-photo").is_some());
+        drawn(fixture).expect("a picture")
+    };
+
+    let (width, card) = answer(&mut fixture, "banner", Some(banner));
+    assert!(
+        width >= card,
+        "the banner fills the card: {width:?} of {card:?}"
+    );
+    let (width, card) = answer(&mut fixture, "square", None);
+    assert!(width < card, "the square photo stands at the right");
+    let (width, card) = answer(&mut fixture, "broken", Some("not a picture"));
+    assert!(width < card, "a banner that fails leaves the square photo");
+    crate::backend::KEEP_LISTENER_REQUESTS.with(|keep| keep.set(false));
+}
+
 #[test]
 fn new_lists_the_release_notes_in_the_account_menu_and_then_drops_the_dot() {
     let mut fixture = new_fixture(1280.);

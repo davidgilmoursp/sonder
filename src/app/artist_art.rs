@@ -149,7 +149,8 @@ fn from_oklch(lightness: f32, chroma: f32, hue: f32) -> u32 {
 }
 
 /// The photo as the page draws it, its left edge softened, and the small
-/// blurred strip that carries it on to the page's left edge.
+/// blurred strip that carries it on to the page's left edge. The photo has
+/// [`PHOTO_PAD`] more columns at each side, which the page draws clipped away.
 pub(super) struct HeroArt {
     pub photo: RgbaImage,
     pub side: RgbaImage,
@@ -165,6 +166,10 @@ const SIDE_WIDTH: u32 = 160;
 /// atlas can sample a stretched picture's last pixels together with its
 /// neighbour's, which showed as a line beside the photo on a wide page.
 const SIDE_PAD: u32 = 8;
+/// Columns beside the photo, for the same reason as the strip's: at its left
+/// what continues it, at its right its edge again. Its own first columns as the
+/// picture's edge showed as a dark line down the join.
+pub(super) const PHOTO_PAD: u32 = 8;
 /// How far the padded strip is drawn past each end, as a share of the strip.
 pub(super) const SIDE_OVER: f32 = SIDE_PAD as f32 / SIDE_WIDTH as f32;
 
@@ -182,7 +187,7 @@ pub(super) fn hero_art(source: &RgbaImage) -> Option<HeroArt> {
     }
     // Source pixels per design pixel.
     let scale = width as f32 / DESIGN_PHOTO;
-    let gap = (DESIGN_GAP * scale).round() as u32;
+    let gap = ((DESIGN_GAP * scale).round() as u32).max(PHOTO_PAD);
     let strip = ((width as f32 * 0.12).round() as u32).max(1);
     let mirrored = imageops::flip_horizontal(&*imageops::crop_imm(source, 0, 0, strip, height));
     let mirrored = imageops::resize(&mirrored, gap, height, imageops::FilterType::Triangle);
@@ -222,8 +227,11 @@ pub(super) fn hero_art(source: &RgbaImage) -> Option<HeroArt> {
     let padded = RgbaImage::from_fn(SIDE_WIDTH + SIDE_PAD * 2, side_height, |x, y| {
         *side.get_pixel(x.saturating_sub(SIDE_PAD).min(SIDE_WIDTH - 1), y)
     });
+    let photo = RgbaImage::from_fn(width + PHOTO_PAD * 2, height, |x, y| {
+        *canvas.get_pixel((gap - PHOTO_PAD + x).min(gap + width - 1), y)
+    });
     Some(HeroArt {
-        photo: imageops::crop_imm(&canvas, gap, 0, width, height).to_image(),
+        photo,
         side: padded,
     })
 }
@@ -246,6 +254,42 @@ fn soft_blur(source: &RgbaImage, sigma: f32) -> RgbaImage {
         source.height(),
         imageops::FilterType::Triangle,
     )
+}
+
+/// Relative luminances past which words need the stronger wash: white ones on
+/// a lighter banner, black ones on a darker.
+const BRIGHT: f32 = 0.45;
+const DARK: f32 = 0.06;
+
+/// Whether the part of a banner the words stand on would swallow them: in dark
+/// mode, with a quarter of it or more near white or a vivid yellow; in light
+/// mode, with half of it or more near black. The picture is blue first, as GPUI
+/// holds it.
+pub(super) fn words_need_more_wash(banner: &RenderImage, dark: bool) -> bool {
+    let size = banner.size(0);
+    let (width, height) = (size.width.0 as usize, size.height.0 as usize);
+    let Some(bytes) = banner.as_bytes(0) else {
+        return false;
+    };
+    let (across, down) = (24, 12);
+    let against = (0..across * down)
+        .filter(|sample| {
+            // The left 40% of the picture, middle half of its height.
+            let x = width * (sample % across) * 2 / (across * 5);
+            let y = height / 4 + height * (sample / across) / (down * 2);
+            let at = (y * width + x) * 4;
+            bytes.get(at..at + 3).is_some_and(|bgr| {
+                let channel = |at: usize| linear(u32::from(bgr[at]));
+                let luminance = 0.2126 * channel(2) + 0.7152 * channel(1) + 0.0722 * channel(0);
+                if dark {
+                    luminance > BRIGHT
+                } else {
+                    luminance < DARK
+                }
+            })
+        })
+        .count();
+    against * if dark { 4 } else { 2 } >= across * down
 }
 
 /// The wash's strength across it and down it, as the design draws it.
@@ -376,23 +420,63 @@ mod tests {
             Rgba([stripe, (x % 250) as u8, (y % 250) as u8, 255])
         });
         let art = hero_art(&source).expect("pictures");
-        assert_eq!(art.photo.dimensions(), (340, 340));
+        assert_eq!(art.photo.dimensions(), (340 + PHOTO_PAD * 2, 340));
         assert_eq!(art.side.width(), SIDE_WIDTH + SIDE_PAD * 2);
         // The photo's right half is untouched.
         for y in (0..340).step_by(17) {
-            assert_eq!(art.photo.get_pixel(300, y), source.get_pixel(300, y));
+            assert_eq!(
+                art.photo.get_pixel(PHOTO_PAD + 300, y),
+                source.get_pixel(300, y)
+            );
+            // Past the right edge is the edge again.
+            assert_eq!(
+                art.photo.get_pixel(art.photo.width() - 1, y),
+                source.get_pixel(339, y)
+            );
         }
         for y in (0..art.side.height()).step_by(13) {
             let side = art.side.get_pixel(SIDE_PAD + SIDE_WIDTH - 1, y).0;
             assert_eq!(art.side.get_pixel(art.side.width() - 1, y).0, side);
             let row = y * 340 / art.side.height();
-            let photo = art.photo.get_pixel(0, row).0;
+            let photo = art.photo.get_pixel(PHOTO_PAD, row).0;
             for channel in 0..3 {
                 assert!(
                     side[channel].abs_diff(photo[channel]) <= 24,
                     "row {y}: {side:?} then {photo:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn only_a_banner_that_would_swallow_the_words_asks_for_more_wash() {
+        // The right half never counts.
+        let banner = |left: [u8; 3]| {
+            RenderImage::new([image::Frame::new(RgbaImage::from_fn(266, 114, |x, _| {
+                let [r, g, b] = if x < 133 { left } else { [255, 0, 255] };
+                // Blue first.
+                Rgba([b, g, r, 255])
+            }))])
+        };
+        // An olive and a sky blue read under the usual wash either way.
+        for (colour, under_white, under_black) in [
+            ([255, 255, 255], true, false),
+            ([245, 220, 40], true, false),
+            ([176, 170, 65], false, false),
+            ([110, 150, 180], false, false),
+            ([0, 0, 0], false, true),
+        ] {
+            let banner = banner(colour);
+            assert_eq!(
+                words_need_more_wash(&banner, true),
+                under_white,
+                "{colour:?}"
+            );
+            assert_eq!(
+                words_need_more_wash(&banner, false),
+                under_black,
+                "{colour:?}"
+            );
         }
     }
 

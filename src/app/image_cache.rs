@@ -322,6 +322,27 @@ impl BoundedImageCache {
         self.start(&key, 512, task, window, cx);
         None
     }
+    /// The picture at `url` as large as New's artist page draws it. A smaller
+    /// copy already decoded for a row is not handed out while it is being
+    /// replaced: the page keeps what it makes of the picture, which would stay
+    /// blurred.
+    pub(super) fn artist_picture(
+        &mut self,
+        url: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
+        let resource = Resource::Uri(url.to_owned().into());
+        let picture = self.load_sized(&resource, ARTIST_HERO_SIDE, window, cx);
+        if self
+            .items
+            .get(&resource)
+            .is_some_and(|entry| entry.request.is_some())
+        {
+            return None;
+        }
+        picture
+    }
     /// The two pictures New's artist page is made of: the photo with its left
     /// edge softened, and the strip that carries it on. Made once per artist on
     /// a background thread; nothing until both are ready.
@@ -352,12 +373,7 @@ impl BoundedImageCache {
                 (Err(error), _) | (_, Err(error)) => Some(Err(error)),
             };
         }
-        let source = match self.load_sized(
-            &Resource::Uri(url.to_owned().into()),
-            ARTIST_HERO_SIDE,
-            window,
-            cx,
-        )? {
+        let source = match self.artist_picture(url, window, cx)? {
             Ok(image) => image,
             Err(error) => return Some(Err(error)),
         };
@@ -681,8 +697,8 @@ fn decode_artwork(bytes: &[u8], side: u32) -> Result<Arc<RenderImage>, ImageCach
     Ok(Arc::new(RenderImage::new([image::Frame::new(pixels)])))
 }
 
-/// The longest side an artist's photo is decoded at for New's page. Spotify's
-/// largest is 640.
+/// The shortest side an artist's pictures are decoded at for New's page.
+/// Spotify's largest square photo is 640; its wide banner is 2660 by 1140.
 pub(super) const ARTIST_HERO_SIDE: u32 = 768;
 
 /// What New's artist page draws: see [`artist_art::hero_art`].
@@ -848,6 +864,9 @@ mod tests {
         requests: Vec<(Resource, u32)>,
         results: Vec<Option<Result<Arc<RenderImage>, ImageCacheError>>>,
         visible: bool,
+        /// Ask as the artist page does, and note the width of all it is given.
+        artist_page: bool,
+        given: Vec<i32>,
     }
     impl gpui_kit::Render for ArtworkProbe {
         fn render(
@@ -860,7 +879,9 @@ mod tests {
                 .iter()
                 .map(|(key, side)| {
                     self.cache.update(cx, |cache, cx| {
-                        if self.visible {
+                        if let (true, Resource::Uri(url)) = (self.artist_page, key) {
+                            cache.artist_picture(url, window, cx)
+                        } else if self.visible {
                             cache.load_visible_sized(key, *side, window, cx)
                         } else {
                             cache.load_sized(key, *side, window, cx)
@@ -868,6 +889,11 @@ mod tests {
                     })
                 })
                 .collect();
+            if self.artist_page
+                && let Some(Some(Ok(image))) = self.results.first()
+            {
+                self.given.push(image.size(0).width.0);
+            }
             gpui_kit::div()
         }
     }
@@ -898,6 +924,8 @@ mod tests {
                             requests: Vec::new(),
                             results: Vec::new(),
                             visible: false,
+                            artist_page: false,
+                            given: Vec::new(),
                         });
                         probe = Some(entity.clone());
                         entity
@@ -993,6 +1021,42 @@ mod tests {
         fixture
             .cx
             .update(|cx| assert_eq!(fixture.cache.read(cx).usage().0, 0));
+    }
+
+    #[test]
+    fn the_artist_page_is_never_given_the_thumbnail_a_row_loaded_first() {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            640,
+            640,
+            image::Rgb([20, 80, 160]),
+        ))
+        .write_to(&mut bytes, image::ImageFormat::Jpeg)
+        .unwrap();
+        let bytes = bytes.into_inner();
+        let client = gpui_kit::http_client::FakeHttpClient::create(move |_| {
+            let bytes = bytes.clone();
+            async move {
+                Ok(gpui_kit::http_client::Response::builder()
+                    .status(200)
+                    .body(bytes.into())
+                    .unwrap())
+            }
+        });
+        let mut fixture = ArtworkFixture::new(client);
+        let resource = Resource::Uri("https://example.test/artist.jpg".into());
+        // A search result's small round picture.
+        fixture.load(vec![(resource.clone(), 40)]);
+        assert_eq!(fixture.image().size(0).width.0, 64);
+        fixture.cx.update(|cx| {
+            fixture
+                .probe
+                .update(cx, |probe, _| probe.artist_page = true)
+        });
+        fixture.load(vec![(resource, ARTIST_HERO_SIDE)]);
+        let given = fixture.cx.update(|cx| fixture.probe.read(cx).given.clone());
+        assert!(!given.is_empty(), "the full picture arrives");
+        assert!(given.iter().all(|&width| width == 640), "{given:?}");
     }
 
     #[test]
@@ -1182,6 +1246,8 @@ mod tests {
                         requests: vec![(shared.clone(), 64)],
                         results: Vec::new(),
                         visible: true,
+                        artist_page: false,
+                        given: Vec::new(),
                     });
                     other = Some(view.clone());
                     view

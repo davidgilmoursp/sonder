@@ -1,5 +1,7 @@
-//! The head of New's artist page: the photo across the top of the card, the
-//! name, listeners and buttons on it, and the page in the photo's colour.
+//! The head of New's artist page: the picture across the top of the card, the
+//! name, listeners and buttons on it, and the page in the picture's colour.
+//! The picture is Spotify's wide banner; an artist without one has their square
+//! photo at the right, carried on to the left.
 //!
 //! It is ordinary content of the page's first list item, so it scrolls away
 //! with the page. Classic and Y2K keep their own header.
@@ -27,6 +29,14 @@ const NAME_WIDEST: f32 = 26.875;
 /// How long the photo and colour take to fade in, once both are ready.
 const FADE_IN: Duration = Duration::from_millis(200);
 
+/// The picture the header shows.
+#[derive(Clone)]
+struct Picture {
+    url: String,
+    /// Spotify's wide banner, which covers the header by itself.
+    banner: bool,
+}
+
 /// What the header knows about the artist's photo, and where it last stood.
 #[derive(Default)]
 pub(super) struct Hero {
@@ -35,8 +45,14 @@ pub(super) struct Hero {
     height: Pixels,
     /// When the photo and its colour came in, for the one fade.
     ready_at: Option<std::time::Instant>,
-    /// The photo's height over its width.
+    /// What is drawn, once it is in.
+    picture: Option<Picture>,
+    /// The picture's height over its width, its padding left out.
     aspect: f32,
+    /// The padding at each side of the picture, as a share of its width.
+    pad: f32,
+    /// A banner that would swallow the words under the usual wash.
+    heavy: bool,
     /// The photo's main colour, unless the listener turned cover colours off.
     colour: Option<u32>,
     wash: Option<(u32, Arc<RenderImage>)>,
@@ -46,8 +62,11 @@ impl Hero {
     /// Forgets the last artist's photo and colour.
     pub(super) fn reset(&mut self) {
         self.ready_at = None;
+        self.picture = None;
         self.colour = None;
         self.aspect = 0.;
+        self.pad = 0.;
+        self.heavy = false;
     }
 
     fn fade(&self, cx: &App) -> f32 {
@@ -109,6 +128,18 @@ impl ArtistPage {
             .or_else(|| artist.artwork_url.clone())
     }
 
+    /// What the header should show: nothing until Spotify has said whether the
+    /// artist has a banner, so that the square photo does not flash up first.
+    fn wanted_picture(&self) -> Option<Picture> {
+        if let Some(url) = self.banner_url.clone() {
+            return Some(Picture { url, banner: true });
+        }
+        if self.listeners_request.is_some() {
+            return None;
+        }
+        self.picture_url().map(|url| Picture { url, banner: false })
+    }
+
     /// The palette the page's content is drawn in: in New, taken towards the
     /// artist's colour once the photo is in.
     pub(in crate::app) fn page_palette(&self, cx: &App) -> CadencePalette {
@@ -137,29 +168,54 @@ impl ArtistPage {
         }
 
         let colours = services::AppServices::preferences(cx).cover_gradient;
-        let url = self.picture_url();
-        let art = url.as_ref().and_then(|url| {
-            self.image_cache
-                .update(cx, |cache, cx| cache.artist_hero(url, window, cx))?
-                .ok()
+        // A banner that will not load leaves the page to the square photo.
+        if let Some(url) = self.banner_url.clone() {
+            let banner = self
+                .image_cache
+                .update(cx, |cache, cx| cache.artist_picture(&url, window, cx));
+            if matches!(banner, Some(Err(_))) {
+                self.banner_url = None;
+            }
+        }
+        let wanted = self.wanted_picture();
+        let size = wanted.as_ref().and_then(|picture| {
+            self.image_cache.update(cx, |cache, cx| {
+                if picture.banner {
+                    let banner = cache.artist_picture(&picture.url, window, cx)?.ok()?;
+                    let dark = appearance::Appearance::palette(cx).dark;
+                    let heavy = artist_art::words_need_more_wash(&banner, dark);
+                    Some((banner.size(0), 0, heavy))
+                } else {
+                    let art = cache.artist_hero(&picture.url, window, cx)?.ok()?;
+                    Some((art.photo.size(0), artist_art::PHOTO_PAD, false))
+                }
+            })
         });
-        match (url, art) {
-            (Some(url), Some(art)) => {
-                let size = art.photo.size(0);
-                self.hero.aspect = size.height.0 as f32 / size.width.0.max(1) as f32;
+        match (wanted, size) {
+            (Some(picture), Some((size, pad, heavy))) => {
+                self.hero.heavy = heavy;
+                let width = (size.width.0 - 2 * pad as i32).max(1) as f32;
+                self.hero.aspect = size.height.0 as f32 / width;
+                self.hero.pad = pad as f32 / width;
                 self.hero.colour = colours
                     .then(|| {
                         self.image_cache.update(cx, |cache, cx| {
-                            cache.cover_colour(&url, image_cache::ARTIST_HERO_SIDE, window, cx)
+                            cache.cover_colour(
+                                &picture.url,
+                                image_cache::ARTIST_HERO_SIDE,
+                                window,
+                                cx,
+                            )
                         })
                     })
                     .flatten();
+                self.hero.picture = Some(picture);
                 self.hero
                     .ready_at
                     .get_or_insert_with(std::time::Instant::now);
             }
-            // A picture pushed out of the cache is on its way back; the page
-            // keeps its colour meanwhile.
+            // A picture pushed out of the cache is on its way back, or Spotify
+            // is being asked again: the page keeps what it has meanwhile.
             _ if self.hero.ready_at.is_some() => {}
             _ => self.hero.reset(),
         }
@@ -334,38 +390,58 @@ impl ArtistPage {
         rem: Pixels,
         cx: &App,
     ) -> Option<AnyElement> {
-        let url = self.picture_url()?;
+        let Picture { url, banner } = self.hero.picture.clone()?;
         let fade = self.hero.fade(cx);
         if fade <= 0. {
             return None;
         }
         let aspect = self.hero.aspect.max(0.1);
+        let pad = self.hero.pad;
         // The header's own height, which the layer runs past.
         let header = height - Rems(RUNS_ON).to_pixels(rem);
-        let mut photo_width = (width * 0.66).min(header * 1.75);
-        // The picture always fills the layer.
-        if photo_width * aspect < height {
-            photo_width = height / aspect;
-        }
+        // Pictures are drawn a little past the card's edge, so that a
+        // stretched one's outermost pixels do not show as a line.
+        let bleed = px(6.);
+        // A banner covers the card, cropped evenly at the sides and mostly from
+        // the bottom, where the page fades in over it. A square photo stands at
+        // the right. Either always fills the layer, past its top edge.
+        let widest = if banner {
+            width + bleed * 2.
+        } else {
+            (width * 0.66).min(header * 1.75)
+        };
+        let photo_width = widest.max((height + bleed) / aspect);
         let photo_height = photo_width * aspect;
         let spare = width - photo_width;
         // Wider than the card, it is cropped evenly; else it stands at the right.
         let left = if spare < px(0.) { spare / 2. } else { spare };
-        let top = -(photo_height * 0.2).min(photo_height - height);
-        // Room for the words beside the photo is short in a narrow card, where
-        // the photo passes under them: the wash is stronger and wider there.
-        let narrow = left < width * 0.3;
-        // Pictures are drawn a little past the card's edge, so that a
-        // stretched one's outermost pixels do not show as a line.
-        let bleed = px(6.);
+        let above = if banner {
+            (photo_height - height) * 0.25
+        } else {
+            (photo_height * 0.2).min(photo_height - height)
+        };
+        let top = -above.max(bleed);
+        // The wash is stronger and wider where the words have less to stand on:
+        // a narrow card, where the photo passes under them, or a banner too
+        // close to the words' own colour.
+        let strong = if banner {
+            width < Rems(40.).to_pixels(rem) || self.hero.heavy
+        } else {
+            left < width * 0.3
+        };
 
         let part = |take_photo: bool| {
             let cache = self.image_cache.clone();
             let url = url.clone();
             img(move |window: &mut Window, cx: &mut App| {
-                cache
-                    .update(cx, |cache, cx| cache.artist_hero(&url, window, cx))
-                    .map(|art| art.map(|art| if take_photo { art.photo } else { art.side }))
+                cache.update(cx, |cache, cx| {
+                    if banner {
+                        return cache.artist_picture(&url, window, cx);
+                    }
+                    cache
+                        .artist_hero(&url, window, cx)
+                        .map(|art| art.map(|art| if take_photo { art.photo } else { art.side }))
+                })
             })
             .absolute()
             .top(top)
@@ -373,7 +449,13 @@ impl ArtistPage {
             .object_fit(ObjectFit::Fill)
         };
         let wash = self.hero.wash.as_ref().map(|(_, wash)| {
-            let across = width * if narrow { 0.85 } else { 0.62 };
+            // A banner fills the card, so its wash stays nearer the words and
+            // leaves more of the picture clear.
+            let (across, strength) = match (strong, banner) {
+                (true, _) => (width * 0.85, 1.),
+                (false, true) => (width * 0.52, 0.85),
+                (false, false) => (width * 0.62, 1.),
+            };
             let wash = || {
                 img(ImageSource::Render(wash.clone()))
                     .absolute()
@@ -382,12 +464,13 @@ impl ArtistPage {
                     .w((across + bleed) * crate::app::artist_art::WASH_TAIL)
                     .h(height + bleed)
                     .object_fit(ObjectFit::Fill)
+                    .opacity(strength)
             };
             div()
                 .absolute()
                 .inset_0()
                 .child(wash())
-                .when(narrow, |layer| layer.child(wash()))
+                .when(strong, |layer| layer.child(wash()))
         });
         Some(
             div()
@@ -400,7 +483,7 @@ impl ArtistPage {
                 .h(height)
                 .overflow_hidden()
                 .opacity(fade)
-                .when(left > px(0.), |layer| {
+                .when(!banner && left > px(0.), |layer| {
                     // It reaches under the photo, so no seam opens between them.
                     let span = left + bleed + px(2.);
                     let over = span * crate::app::artist_art::SIDE_OVER;
@@ -415,7 +498,13 @@ impl ArtistPage {
                         .top_0()
                         .w(photo_width)
                         .h_full()
-                        .child(part(true).left_0().w(photo_width)),
+                        // The photo's padding is cut off at its sides.
+                        .overflow_hidden()
+                        .child(
+                            part(true)
+                                .left(-photo_width * pad)
+                                .w(photo_width * (1. + pad * 2.)),
+                        ),
                 )
                 .children(wash)
                 .child(

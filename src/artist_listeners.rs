@@ -1,11 +1,11 @@
 //! What Spotify shows on its own artist and album pages but does not give the
-//! Web API: an artist's monthly listeners and every song's play count. Both
-//! come from the same private Pathfinder service as Made for you, through the
+//! Web API: an artist's monthly listeners and wide banner, and every song's
+//! play count. They come from the same private Pathfinder service as Made for you, through the
 //! playback session, so they are only there while playback is connected; the
 //! pages simply leave them out otherwise.
 //!
-//! One `queryArtistOverview` request answers the listeners and the plays of
-//! the popular songs together, and one `getAlbum` request the plays of a whole
+//! One `queryArtistOverview` request answers the listeners, the banner and the
+//! plays of the popular songs together, and one `getAlbum` request the plays of a whole
 //! album, as they do for Spotify's own pages.
 use std::{
     collections::HashMap,
@@ -102,6 +102,7 @@ pub(crate) async fn overview(session: &Session, source_id: &str) -> Result<Artis
     .await?;
     let found = ArtistOverview {
         monthly_listeners: listeners_in(&body),
+        banner_url: banner_in(&body),
         plays: plays_in(&body, "/data/artistUnion/discography/topTracks/items"),
         releases: crate::discography::shelves_in(&body),
     };
@@ -165,6 +166,22 @@ fn plays_in(body: &Value, items: &str) -> TrackPlays {
         })
         .collect();
     Arc::new(found)
+}
+
+/// The banner in an overview answer: the widest of its sizes.
+fn banner_in(body: &Value) -> Option<String> {
+    body.pointer("/data/artistUnion/visuals/headerImage/sources")?
+        .as_array()?
+        .iter()
+        .max_by_key(|source| {
+            source
+                .get("maxWidth")
+                .or_else(|| source.get("width"))
+                .and_then(Value::as_u64)
+        })
+        .and_then(|source| source.get("url")?.as_str())
+        .filter(|url| url.starts_with("https://"))
+        .map(str::to_owned)
 }
 
 /// The count in an overview answer: a number, or a string of digits.
@@ -264,6 +281,23 @@ mod tests {
         assert_eq!(plays["a"], 1_234_567);
         assert_eq!(plays["b"], 9);
         assert!(plays_in(&json!({}), "/data/albumUnion/tracks/items").is_empty());
+    }
+
+    #[test]
+    fn the_widest_banner_is_taken_and_an_artist_may_have_none() {
+        let body =
+            |header: Value| json!({"data": {"artistUnion": {"visuals": {"headerImage": header}}}});
+        let sources = json!({"sources": [
+            {"url": "https://i.scdn.co/image/small", "maxWidth": 640, "maxHeight": 274},
+            {"url": "https://i.scdn.co/image/wide", "maxWidth": 2660, "maxHeight": 1140},
+        ]});
+        assert_eq!(
+            banner_in(&body(sources)).as_deref(),
+            Some("https://i.scdn.co/image/wide")
+        );
+        assert_eq!(banner_in(&body(json!(null))), None);
+        assert_eq!(banner_in(&body(json!({"sources": []}))), None);
+        assert_eq!(banner_in(&json!({})), None);
     }
 
     #[test]

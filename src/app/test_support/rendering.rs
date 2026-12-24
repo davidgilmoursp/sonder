@@ -505,6 +505,20 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
                         });
                         workspace.artist.update(cx, |artist, cx| artist.fixture_releases(shelves, all, cx));
                     }
+                    // Previews can show a banner, decoded as the page would.
+                    if let Some(path) = preview_choice("BANNER") {
+                        let url = "https://fixtures.invalid/banner.png";
+                        let banner = image::open(path).expect("banner picture");
+                        let width = banner.width() * 768 / banner.height();
+                        let mut pixels = banner.resize_exact(width, 768, image::imageops::FilterType::Triangle).into_rgba8();
+                        for pixel in pixels.pixels_mut() {
+                            pixel.0.swap(0, 2);
+                        }
+                        services::AppServices::image_cache(cx).update(cx, |cache, _| {
+                            cache.seed_artist_fixture(url, Arc::new(gpui_kit::RenderImage::new([image::Frame::new(pixels)])));
+                        });
+                        workspace.artist.update(cx, |artist, cx| artist.fixture_banner(url, cx));
+                    }
                     if let Some(listeners) = std::env::var("CADENCE_PREVIEW_LISTENERS").ok().and_then(|text| text.parse::<u64>().ok()) {
                         workspace.artist.update(cx, |artist, cx| artist.fixture_monthly_listeners(listeners, cx));
                     }

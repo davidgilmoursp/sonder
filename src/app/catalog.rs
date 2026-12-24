@@ -890,6 +890,8 @@ pub(super) struct ArtistPage {
     /// artist's name; asked for beside the page itself and left out on failure.
     monthly_listeners: Option<u64>,
     listeners_request: Option<gpui_kit::Task<()>>,
+    /// Spotify's wide picture of the artist, which comes with the listeners.
+    banner_url: Option<String>,
     image_cache: Entity<image_cache::BoundedImageCache>,
     track_list: Entity<TrackList>,
     _list_subscription: Subscription,
@@ -1019,6 +1021,7 @@ impl ArtistPage {
             request: None,
             monthly_listeners: None,
             listeners_request: None,
+            banner_url: None,
             image_cache: services::AppServices::image_cache(cx),
             _list_subscription: page::forward(&track_list, cx),
             track_list,
@@ -1049,6 +1052,13 @@ impl ArtistPage {
             self.releases.show_all = true;
             cx.notify();
         }
+    }
+
+    /// Puts a banner on the page without asking, for screenshots.
+    #[cfg(test)]
+    pub(super) fn fixture_banner(&mut self, url: &str, cx: &mut Context<Self>) {
+        self.banner_url = Some(url.to_owned());
+        cx.notify();
     }
 
     /// Shows the artist's monthly listeners under their name.
@@ -1086,6 +1096,7 @@ impl ArtistPage {
                         page.track_list
                             .update(cx, |list, cx| list.set_plays(overview.plays, cx));
                         page.set_monthly_listeners(overview.monthly_listeners, cx);
+                        page.banner_url = overview.banner_url.or(page.banner_url.take());
                         page.set_release_shelves(overview.releases, cx);
                     }
                     Err(error) => log::debug!("artist: no monthly listeners: {error}"),
@@ -1150,6 +1161,7 @@ impl ArtistPage {
             });
             self.monthly_listeners = None;
             self.listeners_request = None;
+            self.banner_url = None;
             // Never the last artist's photo or colour.
             self.hero.reset();
             self.track_list
