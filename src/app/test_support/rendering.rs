@@ -11,6 +11,59 @@ static PREVIEW_STYLE: OnceLock<ThemeStyle> = OnceLock::new();
 /// Interface zoom for that preview, in percent. 0 leaves the default.
 static PREVIEW_ZOOM: AtomicU16 = AtomicU16::new(0);
 
+/// A theme preview's extra choices for the artist page, from the environment:
+/// a made-up picture, a scroll distance, the queue card and the window height.
+fn preview_choice(name: &str) -> Option<String> {
+    PREVIEW_STYLE.get()?;
+    std::env::var(format!("CADENCE_PREVIEW_{name}")).ok()
+}
+
+/// A made-up square photograph: a head and shoulders against a backdrop, in one
+/// of a few palettes, so the artist page can be judged without anyone's picture.
+fn made_up_picture(kind: &str) -> image::RgbaImage {
+    let (back, skin, hair, shirt): ([u8; 3], [u8; 3], [u8; 3], [u8; 3]) = match kind {
+        "white" => (
+            [246, 244, 240],
+            [236, 208, 190],
+            [200, 184, 160],
+            [232, 232, 236],
+        ),
+        "black" => ([8, 8, 10], [96, 72, 62], [14, 12, 12], [22, 22, 26]),
+        "bw" => ([150, 150, 150], [196, 196, 196], [52, 52, 52], [90, 90, 90]),
+        "red" => ([186, 34, 40], [232, 178, 150], [60, 22, 20], [120, 16, 24]),
+        "yellow" => ([214, 190, 48], [226, 176, 132], [84, 58, 22], [40, 36, 20]),
+        _ => ([86, 158, 227], [228, 180, 152], [62, 40, 32], [28, 42, 70]),
+    };
+    let size = 1000u32;
+    image::RgbaImage::from_fn(size, size, |x, y| {
+        let (x, y) = (x as f32 / size as f32, y as f32 / size as f32);
+        let inside = |cx: f32, cy: f32, rx: f32, ry: f32| {
+            ((x - cx) / rx).powi(2) + ((y - cy) / ry).powi(2) <= 1.
+        };
+        let colour = if inside(0.43, 0.43, 0.022, 0.014) || inside(0.57, 0.43, 0.022, 0.014) {
+            hair
+        } else if inside(0.5, 0.6, 0.06, 0.012) {
+            if kind == "bw" {
+                hair
+            } else {
+                [skin[0] / 2, skin[1] / 3, skin[2] / 3]
+            }
+        } else if inside(0.5, 0.34, 0.19, 0.13) {
+            hair
+        } else if inside(0.5, 0.49, 0.17, 0.23) {
+            skin
+        } else if inside(0.5, 1.03, 0.4, 0.31) {
+            shirt
+        } else {
+            // Light falling from the upper left, with some grain.
+            let light = 1.18 - 0.36 * (x * 0.6 + y * 0.4);
+            let grain = ((x * 91.).sin() * (y * 73.).cos()) * 7.;
+            back.map(|channel| (f32::from(channel) * light + grain).clamp(0., 255.) as u8)
+        };
+        image::Rgba([colour[0], colour[1], colour[2], 255])
+    })
+}
+
 #[derive(Clone, Copy)]
 enum Scene {
     /// Settings on the Themes tab, drawn only by the theme previews.
@@ -289,7 +342,7 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
     } else if matches!(scene, Scene::ReadmeGlaive) {
         960.
     } else {
-        820.
+        preview_choice("HEIGHT").map_or(820., |height| height.parse().expect("a height"))
     };
     if let Scene::Mini(shape) = scene {
         let (width, height) = shape.size();
@@ -368,6 +421,18 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
                             255,
                         ])
                     });
+                    let picture = preview_choice("PICTURE");
+                    let pixels = match &picture {
+                        Some(kind) if kind != "none" => {
+                            let mut pixels = made_up_picture(kind);
+                            // Render images are blue first.
+                            for pixel in pixels.pixels_mut() {
+                                pixel.0.swap(0, 2);
+                            }
+                            pixels
+                        }
+                        _ => pixels,
+                    };
                     services::AppServices::image_cache(cx).update(cx, |cache, _| {
                         cache.seed_artist_fixture(
                             url,
@@ -391,7 +456,7 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
                                         source_id: "fixture-artist".into(),
                                         spotify_uri: None,
                                         name: artist_name.clone().into(),
-                                        artwork_url: Some(url.into()),
+                                        artwork_url: (picture.as_deref() != Some("none")).then(|| url.into()),
                                     },
                                     if matches!(scene, Scene::ArtistManyPopular) { (0..10).map(track).collect() } else { vec![track(0), track(1), track(2)] },
                                     model::ArtistAlbumPage { albums: (0..match scene { Scene::ArtistPageLoading => 8, Scene::ArtistPageFailure => 10, _ => 20 })
@@ -1735,6 +1800,41 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
         .expect("queue pointer state");
         settle(&mut cx, handle.into());
     }
+    if preview_choice("QUEUE").is_some() {
+        let workspace = main_workspace.clone().expect("workspace");
+        cx.update(|cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace
+                    .player_bar
+                    .update(cx, |bar, cx| bar.set_queue_open(true, cx));
+            });
+        });
+        settle(&mut cx, handle.into());
+    }
+    if let Some(distance) = preview_choice("SCROLL") {
+        let distance: f32 = distance.parse().expect("a scroll distance");
+        cx.update_window(handle.into(), |_, window, cx| {
+            let position = point(px(width / 2.), px(height / 2.));
+            window.dispatch_event(
+                gpui_kit::ScrollWheelEvent {
+                    position,
+                    delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-distance))),
+                    ..Default::default()
+                }
+                .to_platform_input(),
+                cx,
+            );
+        })
+        .expect("scrolled preview");
+        for _ in 0..3 {
+            settle(&mut cx, handle.into());
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.simulate_next_frame(cx)
+            })
+            .expect("next frame");
+        }
+        settle(&mut cx, handle.into());
+    }
     // These measure Classic's layout; the other looks place the page anew.
     if PREVIEW_STYLE.get().is_none()
         && matches!(
@@ -1802,7 +1902,10 @@ fn capture(scene: Scene, theme: ThemePreference, width: f32) -> image::RgbaImage
             | Scene::ArtistLandscape
             | Scene::ArtistZoomLarge
             | Scene::ReadmeGlaive
-    ) {
+    )
+        // A preview of an artist with no picture has no backdrop to check.
+        && preview_choice("PICTURE").as_deref() != Some("none")
+    {
         let seam = cx
             .update_window(handle.into(), |_, window, _| {
                 window

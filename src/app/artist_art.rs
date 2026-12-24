@@ -161,6 +161,12 @@ const DESIGN_PHOTO: f32 = 680.;
 const DESIGN_GAP: f32 = 356.;
 /// How wide the continuation is kept. It is blurred and stretched.
 const SIDE_WIDTH: u32 = 160;
+/// Columns repeating the strip's edges, drawn past where it is wanted: GPUI's
+/// atlas can sample a stretched picture's last pixels together with its
+/// neighbour's, which showed as a line beside the photo on a wide page.
+const SIDE_PAD: u32 = 8;
+/// How far the padded strip is drawn past each end, as a share of the strip.
+pub(super) const SIDE_OVER: f32 = SIDE_PAD as f32 / SIDE_WIDTH as f32;
 
 /// The three blurs that ease in towards the left: how strong, and the design
 /// positions, from the join, where each starts and where it is complete.
@@ -207,14 +213,18 @@ pub(super) fn hero_art(source: &RgbaImage) -> Option<HeroArt> {
     }
     let side = imageops::crop_imm(&canvas, 0, 0, gap, height).to_image();
     let side_height = ((u64::from(height) * u64::from(SIDE_WIDTH)) / u64::from(gap)).max(1) as u32;
+    let side = imageops::resize(
+        &side,
+        SIDE_WIDTH,
+        side_height,
+        imageops::FilterType::Triangle,
+    );
+    let padded = RgbaImage::from_fn(SIDE_WIDTH + SIDE_PAD * 2, side_height, |x, y| {
+        *side.get_pixel(x.saturating_sub(SIDE_PAD).min(SIDE_WIDTH - 1), y)
+    });
     Some(HeroArt {
         photo: imageops::crop_imm(&canvas, gap, 0, width, height).to_image(),
-        side: imageops::resize(
-            &side,
-            SIDE_WIDTH,
-            side_height,
-            imageops::FilterType::Triangle,
-        ),
+        side: padded,
     })
 }
 
@@ -242,6 +252,12 @@ fn soft_blur(source: &RgbaImage, sigma: f32) -> RgbaImage {
 const WASH_ACROSS: [(f32, f32); 3] = [(0., 0.88), (0.45, 0.63), (1., 0.)];
 const WASH_DOWN: [(f32, f32); 4] = [(0., 0.4), (0.5, 1.), (0.7, 1.), (1., 0.)];
 const WASH_SIDE: u32 = 96;
+const WASH_WIDTH: u32 = 256;
+/// How many times wider the wash picture is than the part that carries colour.
+/// The clear rest runs off the card: a stretched picture's last pixels can be
+/// sampled together with its neighbour's in GPUI's atlas, which showed as a line
+/// down the middle of a wide page.
+pub(super) const WASH_TAIL: f32 = WASH_WIDTH as f32 / WASH_SIDE as f32;
 
 fn along(stops: &[(f32, f32)], at: f32) -> f32 {
     let mut previous = stops[0];
@@ -257,11 +273,11 @@ fn along(stops: &[(f32, f32)], at: f32) -> f32 {
 
 /// The wash of `colour` over the header's left side, which the words stand on:
 /// a small picture stretched to size, strongest at the left and behind the
-/// name.
+/// name. It is [`WASH_TAIL`] times as wide as its colour reaches.
 pub(super) fn wash(colour: u32) -> Arc<RenderImage> {
     let [_, r, g, b] = colour.to_be_bytes();
     let last = (WASH_SIDE - 1) as f32;
-    let pixels = RgbaImage::from_fn(WASH_SIDE, WASH_SIDE, |x, y| {
+    let pixels = RgbaImage::from_fn(WASH_WIDTH, WASH_SIDE, |x, y| {
         let alpha =
             along(&WASH_ACROSS, x as f32 / last) * along(&WASH_DOWN, y as f32 / last) * 255.;
         // GPUI holds pictures as BGRA.
@@ -361,13 +377,14 @@ mod tests {
         });
         let art = hero_art(&source).expect("pictures");
         assert_eq!(art.photo.dimensions(), (340, 340));
-        assert_eq!(art.side.width(), SIDE_WIDTH);
+        assert_eq!(art.side.width(), SIDE_WIDTH + SIDE_PAD * 2);
         // The photo's right half is untouched.
         for y in (0..340).step_by(17) {
             assert_eq!(art.photo.get_pixel(300, y), source.get_pixel(300, y));
         }
         for y in (0..art.side.height()).step_by(13) {
-            let side = art.side.get_pixel(SIDE_WIDTH - 1, y).0;
+            let side = art.side.get_pixel(SIDE_PAD + SIDE_WIDTH - 1, y).0;
+            assert_eq!(art.side.get_pixel(art.side.width() - 1, y).0, side);
             let row = y * 340 / art.side.height();
             let photo = art.photo.get_pixel(0, row).0;
             for channel in 0..3 {
@@ -383,10 +400,11 @@ mod tests {
     fn the_wash_is_strongest_at_the_left_middle_and_gone_at_the_far_edges() {
         let wash = wash(0x112233);
         let bytes = wash.as_bytes(0).expect("pixels");
-        let alpha = |x: u32, y: u32| bytes[((y * WASH_SIDE + x) * 4 + 3) as usize];
+        let alpha = |x: u32, y: u32| bytes[((y * WASH_WIDTH + x) * 4 + 3) as usize];
         assert!(alpha(0, 57) > 220);
         assert!(alpha(0, 0) < alpha(0, 57));
         assert_eq!(alpha(WASH_SIDE - 1, 57), 0);
+        assert_eq!(alpha(WASH_WIDTH - 1, 57), 0);
         assert_eq!(alpha(0, WASH_SIDE - 1), 0);
         assert_eq!(&bytes[..3], &[0x33, 0x22, 0x11]);
     }

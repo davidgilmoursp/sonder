@@ -379,7 +379,7 @@ impl ArtistPage {
                     .absolute()
                     .left(-bleed)
                     .top(-bleed)
-                    .w(across + bleed)
+                    .w((across + bleed) * crate::app::artist_art::WASH_TAIL)
                     .h(height + bleed)
                     .object_fit(ObjectFit::Fill)
             };
@@ -402,7 +402,9 @@ impl ArtistPage {
                 .opacity(fade)
                 .when(left > px(0.), |layer| {
                     // It reaches under the photo, so no seam opens between them.
-                    layer.child(part(false).left(-bleed).w(left + bleed + px(2.)))
+                    let span = left + bleed + px(2.);
+                    let over = span * crate::app::artist_art::SIDE_OVER;
+                    layer.child(part(false).left(-bleed - over).w(span + over * 2.))
                 })
                 .child(
                     div()
