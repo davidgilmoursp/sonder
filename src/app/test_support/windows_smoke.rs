@@ -18,6 +18,9 @@ use windows_sys::Win32::Graphics::Gdi::{
     ReleaseDC, SRCCOPY, SelectObject,
 };
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEINPUT, SendInput,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use super::*;
@@ -435,27 +438,37 @@ async fn script(target: Target, cx: &mut AsyncApp) {
         unsafe { PostMessageW(owner as HWND, WM_CANCELMODE, 0, 0) };
         asked && info.flags & (GUI_INMENUMODE | GUI_SYSTEMMENUMODE) != 0
     });
-    unsafe {
+    // Real input, as a mouse sends it: posted messages skip what Windows does
+    // between the button going down and coming up.
+    let button = |flags| INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dx: 0,
+                dy: 0,
+                mouseData: 0,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    };
+    let click = [button(MOUSEEVENTF_RIGHTDOWN), button(MOUSEEVENTF_RIGHTUP)];
+    let sent = unsafe {
+        SetForegroundWindow(hwnd);
         SetCursorPos(caption.x, caption.y);
-        PostMessageW(
-            hwnd,
-            WM_NCRBUTTONDOWN,
-            HTCAPTION as WPARAM,
-            point_param(caption),
-        );
-        PostMessageW(
-            hwnd,
-            WM_NCRBUTTONUP,
-            HTCAPTION as WPARAM,
-            point_param(caption),
-        );
-    }
+        SendInput(2, click.as_ptr(), std::mem::size_of::<INPUT>() as i32)
+    };
     cx.background_executor()
         .timer(Duration::from_millis(1800))
         .await;
     let menu = watcher.join().unwrap_or(false);
-    // Reported, not required: a posted right-click is not a real one.
-    println!("      system menu seen on right-click: {menu}");
+    let foreground = unsafe { GetForegroundWindow() } == hwnd;
+    check(
+        "right-click on the empty top row opens the window's menu",
+        menu,
+        format!("inputs sent {sent}, window in front {foreground}"),
+    );
 
     // Switching the theme shows and hides the system's bar in place.
     let outer = window_rect(hwnd);
